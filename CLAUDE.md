@@ -1,6 +1,6 @@
 # AI Video Studio
 
-Local web app (WSL 2) in which the user supervises Claude Code while it makes videos. It is not a video editor. Users write instructions and rules; Claude Code works in a project folder; the app queues, isolates, watches, versions and plays. Read `docs/ARCHITECTURE.md` before changing the runner, the sandbox or the library, and `README.md` for user-facing behaviour.
+Local web app (WSL 2) in which the user supervises Claude Code while it makes videos. It is not a video editor. Users write instructions and rules; Claude Code works in a project folder; the app queues, isolates, watches, versions and plays. Read `docs/ARCHITECTURE.md` before changing the runner, the sandbox or the library, and `README.md` and `docs/GUIDE.md` for user-facing behaviour.
 
 ## Commands
 
@@ -42,4 +42,4 @@ npx playwright test
 - No invented status, progress or sample data. Show what is known.
 - Errors for users are `StudioError` with a plain message and, if possible, a hint about what to do.
 - In the dashboard, colour only signals state: blue active, green done, amber needs the user, red failed.
-- When behaviour changes, update `README.md`, `.env.example` and the tests in the same change.
+- When behaviour changes, update `README.md`, `docs/GUIDE.md`, `.env.example` and the tests in the same change.

@@ -1,158 +1,219 @@
 # AI Video Studio
 
-A local workspace for videos made by Claude Code. You create projects, write rules and give instructions. Claude Code researches, writes, draws, animates and renders inside the project folder. The app runs and watches it, records every file and version, and plays the finished videos.
+AI Video Studio is a local web app for making videos with Claude Code. You write the rules and give an instruction. Claude Code then researches, writes the script, creates the visuals and narration, animates and renders. The app queues the work, keeps it inside its project folder, shows what is happening, and stores every finished version.
 
-It is not a video editor. To change something, you send a revision instruction.
+It is not a video editor. To change a video, you describe the change and Claude Code makes a new version.
 
-## Requirements
+![Project overview with a finished video about volcanoes](docs/images/overview.png)
 
-- Linux, or Windows with WSL 2. File isolation uses Landlock (kernel 5.13 or newer).
+**Contents:** [Why this project exists](#why-this-project-exists) · [Screenshots](#screenshots) · [Main features](#main-features) · [Tech stack](#tech-stack) · [Project structure](#project-structure) · [How to use it](#how-to-use-it) · [References](#references)
+
+## Why this project exists
+
+Claude Code can already make a video from a terminal. Over many videos and revisions, the same problems come back:
+
+- **The style drifts.** Colours, characters and voices change between scenes. Here, rules are saved once and given to Claude with every task.
+- **Files get lost.** Here, each project has a fixed folder structure, and every file is listed with its versions.
+- **A revision can destroy a good result.** Here, finished videos are never overwritten.
+- **It is hard to see what is going on.** Here, a task page shows the live log, the current step and the result.
+- **An agent with full access is a risk.** Here, each task is limited to its own project folder and has to ask before it deletes files or installs software.
+
+## Screenshots
+
+*The screenshots show a real project: a 60-second video in Indonesian about how volcanoes erupt, made with this app.*
+
+**Instructions:** describe the work, or ask for a change to one scene.
+
+![Instruction form with the kind of work, format, scene and files](docs/images/instructions.png)
+
+**Rules:** define the style, characters, places and tone. Every change is kept as a version.
+
+![Rule editor with the project rules](docs/images/rules.png)
+
+**Scripts & scenes:** read the narration and picture of each scene.
+
+![List of scenes with narration and picture descriptions](docs/images/scripts.png)
+
+**Videos:** watch and download every version.
+
+![Video player with technical details and two finished versions](docs/images/videos.png)
+
+**Integrations:** see which tools Claude can use now.
+
+![Integrations page with the status of each tool](docs/images/integrations.png)
+
+**Storage:** check free space, clean up, and move projects to another drive.
+
+![Storage page with free disk space and the size of a project](docs/images/storage.png)
+
+## Main features
+
+- **From instruction to finished video**, in long-form (16:9), short-form (9:16) or both. Each format is composed separately, not cropped from the other.
+- **Three levels of rules:** global rules, project rules and scene instructions. If a request conflicts with a rule, the task stops and asks you.
+- **Revisions by description** of a script, scene, visual, the audio or the whole video. Earlier versions stay available.
+- **Production queue** with a live log, cancel, retry and continue. Tasks of different projects can run at the same time.
+- **Asset library** with previews, search and file history.
+- **Checked results:** the size, frame rate and codec of a finished video are checked before a task counts as completed.
+- **Isolated tasks:** the Linux kernel stops a task from reading other projects or writing outside its own.
+- **Narration, sound effects and music** through AI Voice Studio, and **3D animation** with Blender on Linux or Windows.
+- **Output folder of your choice**, also on a Windows drive. Finished videos are copied there automatically.
+- **Private to your computer by default:** the server accepts only local connections and asks for an access key. Your instructions and the files Claude reads are sent to Anthropic, and narration text goes to the speech service.
+
+## Tech stack
+
+| Part | Technology |
+| --- | --- |
+| AI agent | Claude Code CLI, with your own Claude account |
+| Backend | Python, FastAPI, Pydantic, SQLAlchemy, Alembic, SQLite |
+| Dashboard | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui, SWR |
+| Live updates | Server-Sent Events, watchfiles |
+| Video and audio | FFmpeg and ffprobe |
+| Isolation | Linux Landlock and mount namespaces, Claude Code hooks |
+| Optional tools | Remotion, Blender, Manim, Pillow, ImageMagick, ComfyUI, AI Voice Studio |
+| Tests | Pytest, Playwright, Ruff, ESLint |
+
+The dashboard is built into static files that the Python server delivers, so only one server runs. [Architecture](docs/ARCHITECTURE.md) explains the design.
+
+## Project structure
+
+```text
+AIVideoStudio/
+├── start.py            installs, builds and starts everything
+├── app/
+│   ├── backend/        API, task runner, isolation, tool adapters and tests
+│   ├── agent_tools/    the studio command and permission hook that tasks use
+│   └── frontend/       web dashboard and browser tests
+├── docs/               guides and screenshots
+├── projects/           your projects, with all generated files
+├── global_rules/       rules for every project
+├── database/           SQLite database and daily backups
+├── task_data/          server log, task context and thumbnails
+├── config/             access key and your own tools
+└── output/             finished videos, if you choose no other folder
+```
+
+### Where generated files are saved
+
+Everything Claude makes is first saved in the folder of its project:
+
+```text
+projects/project-001-how-volcanoes-erupt/
+├── references/         your characters, places, visual style and narrative
+├── scripts/            script, scene list and sources
+├── assets/             images, audio, music, sfx and animations
+├── work/               source files of animations and other working files
+├── long_form/
+│   ├── scenes/         material for this format only
+│   ├── renders/        drafts
+│   └── final_video/    finished videos
+├── shorts/             the same folders for short-form
+├── logs/               logs of the tasks
+└── .versions/          earlier versions of files, and a second link to each finished video
+```
+
+Each finished video is also **copied to the output folder**:
+
+```text
+output folder/
+└── project-001-how-volcanoes-erupt/
+    ├── Long-form/      how-volcanoes-erupt_long_v001.mp4, …_v002.mp4
+    └── Short-form/
+```
+
+Choose this folder under **Settings > Output folder**. Under WSL you can use a Windows path such as `C:\Users\me\Videos`. The app never replaces or deletes these copies.
+
+## How to use it
+
+### 1. Install and start
+
+You need:
+
+- Linux with kernel 5.13 or newer, or Windows with WSL 2
 - Python 3.12 or newer, with `venv`
-- Node.js 20.9 or newer (builds the dashboard)
-- FFmpeg with ffprobe: `sudo apt install ffmpeg`
+- Node.js 20.9 or newer
+- FFmpeg: `sudo apt install ffmpeg`
 - [Claude Code](https://code.claude.com/docs), signed in: run `claude`, then `/login`
-
-Optional: AI Voice Studio for narration, sound effects and music; ComfyUI for local images; Blender (on Linux or Windows), Manim or ImageMagick.
-
-## Start
 
 ```bash
 python3 start.py
 ```
 
-The first run installs packages and builds the dashboard. The terminal then prints a sign-in link:
+The first run installs the packages and builds the dashboard. The terminal then shows a sign-in link. Open it once in each browser. After that, use <http://127.0.0.1:8780>. Press Ctrl+C in the terminal to stop.
 
-```
-First visit in a browser:  http://127.0.0.1:8780/open?key=…
-```
+### 2. Create a project
 
-Open it once per browser. Later, use <http://127.0.0.1:8780>. Stop with Ctrl+C. Running tasks are stopped too, and you can continue them later.
+Open **Projects > New project**. Enter a name, and choose the format, resolution, frame rate and length.
 
-## Use
+### 3. Write the rules
 
-1. **Projects > New project.** Choose long-form (16:9), short-form (9:16) or both, with resolution, frame rate and length.
-2. **Global rules**, and **Rules** in the project. The files contain starting text; replace it with your own. Precedence: global rules, project rules, scene instructions.
-3. **Assets > references** in the project. Add pictures and documents of characters, places and style.
-4. **Instructions.** Describe the work and send it. You go to the task page with the live log.
-5. **Videos.** Watch the versions of each format. Long-form and short-form have separate versions and states.
-6. For changes, send a revision under **Instructions**. Earlier versions stay available.
+Open **Rules** in the project and replace the starting text. For example, in **Visual style**:
 
-A task can stop and ask you:
-
-- **Claude asks for your permission:** shown on every page, for example before files are deleted.
-- **Needs your decision:** the request conflicts with a rule, or Claude has a question. Claude does not change rules. Edit the rule or say what to do instead, then answer on the task page.
-
-After a failure or cancellation, **Continue** resumes the same Claude session. **Start over** begins a new one with the files as they are.
-
-Tasks use your Claude account. In **Settings** you can choose the model and effort, and limit cost, time and the number of parallel tasks.
-
-## Configuration
-
-- **In the app:** Settings and Integrations.
-- **At start:** copy `.env.example` to `.env`.
-- **Your own command line tools:** copy `config/tools.example.json` to `config/tools.json` and edit it. Tasks are told about a tool when its `check` command succeeds.
-
-### AI Voice Studio
-
-The app uses its REST API if it is running, otherwise its `voice` command. It never opens its database. With both apps side by side (`../ttsStudio`), no setup is needed. Otherwise set `AVS_VOICE_URL`, `AVS_VOICE_TOKEN_FILE` and `AVS_VOICE_CLI`.
-
-### ComfyUI
-
-Start ComfyUI and enter its address under Integrations. Tasks send workflows in ComfyUI's API format. Which models exist depends on your installation, so describe your preferred workflow in the visual guidelines.
-
-### Output folder
-
-Every finished video is also copied to the output folder, as `<project>/Long-form/…` or `<project>/Short-form/…`. Choose the folder under **Settings > Output folder**, by path (`C:\Users\me\Videos`) or with Browse. The default comes from `AVS_OUTPUT_DIR` in `.env`, otherwise it is `output/` here.
-
-- Copies are never replaced or deleted. If you delete one, it is not made again.
-- After a change of folder, new videos go to the new one. Existing copies stay where they are.
-- Drafts and working files stay in the project folder. That folder should stay on the Linux drive: Windows drives are slow from WSL, above all with many small files, and send no change notifications.
-
-### Storage
-
-The **Storage** page shows the space that is really left, and the size of each project.
-
-- **Clean up** deletes draft videos, animation frames, packages and caches, temporary files, or earlier versions of files. You choose the groups and see the folders first. This cannot be undone. Finished videos, references, scripts and assets in use are never offered.
-- **Move to drive** puts a whole project in `Project files` inside the output folder. This needs an output folder on another drive, for example `C:`. You can still watch and open everything, but Claude can only work on it after **Move back**. The original is removed after the copy was read back and compared.
-
-#### Shrink the Linux disk
-
-Under WSL, the Linux disk is one file on Windows (`ext4.vhdx`). It grows by itself but does not shrink when you delete files. To return the space to Windows:
-
-1. Make a backup of anything important. Close AI Video Studio and other Linux programs, and quit Docker Desktop.
-2. In Linux: `sudo fstrim /`
-3. In a Windows terminal **as administrator**: `wsl --shutdown`, then `diskpart`, and in it:
-
-```
-select vdisk file="C:\Users\<you>\AppData\Local\wsl\{…}\ext4.vhdx"
-attach vdisk readonly
-compact vdisk
-detach vdisk
-exit
+```text
+- Flat 2D illustrations with simple, rounded shapes. No photos.
+- Colours: sky #8ECAE6, rock #3D3A45, magma #FF6B1A, text #FFFFFF.
+- Labels have four words at most.
 ```
 
-The Storage page names your file when you point at the size of the Linux disk.
+You can also add pictures and documents under **Assets > references**.
 
-### Blender on Windows
+### 4. Give an instruction
 
-A Blender in `C:\Program Files\Blender Foundation` is found by itself; the newest version is used. For another place, set `AVS_BLENDER_BIN` in `.env`. The app starts Blender in the background for a task.
+Open **Instructions**, choose **New production** and describe the video:
 
-Windows programs are not covered by the isolation, so a Blender script can reach all your files. Therefore you see each new script and allow it once per task. You can turn the question off in Settings.
+```text
+Make a 60-second video that explains how volcanoes erupt, for children aged 8 to 12.
+Compare the gas in magma with a shaken bottle of soda.
+Record the narration first and time the animation to it.
+Use Remotion for 2D animation, and add subtitles.
+```
 
-## Where things are
+Select **Send to Claude**. The task page shows the live log. Claude may ask for permission, for example to install Remotion, or for a decision. Tasks use the limits of your Claude account.
 
-| Folder | Content |
-| --- | --- |
-| `projects/project-NNN-name/` | everything of one project |
-| `├ references/` | your characters, environments and style |
-| `├ scripts/`, `assets/`, `work/` | scripts, shared assets, working files |
-| `├ long_form/`, `shorts/` | `scenes`, `renders` (drafts), `final_video` |
-| `├ logs/` | execution logs of its tasks |
-| `└ .versions/` | kept earlier versions |
-| `global_rules/` | rules for all projects |
-| `database/` | SQLite database, and daily backups in `backups/` |
-| `task_data/` | server log, task context, thumbnails |
-| `config/` | access key, `tools.json` |
+### 5. Watch and revise
 
-You may add or change project files yourself; the app notices. Deleting a project moves its folder to `projects/.trash` (for a stored project, to `.trash` beside it). Nothing empties that folder.
+Open **Videos** to watch the result. To change it, send a revision under **Instructions**. For example, choose **Scene revision**, enter `scene_005` and write:
 
-**Backup:** the daily backup covers the database only. To save everything, stop the app and copy these folders. **Restore:** stop the app, copy a file from `database/backups/` over `database/studio.db`, delete `studio.db-wal` and `studio.db-shm`, and start.
+```text
+Make the ash column higher and add more lava sparks. Do not change the narration or the other scenes.
+```
 
-## Security
+The result is a new version. The old one stays.
 
-- The server accepts only this computer and asks for the access key.
-- The kernel limits each task: it can write in its own project only, and cannot read other projects, your home folder, or the app's keys and database.
-- Deleting files, installing software and running scripts in Blender for Windows need your permission by default. Administrator commands, remote logins, containers and service control are refused.
+### 6. Free up space
 
-Known limits are listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#risks-and-limits).
+Open **Storage** to delete drafts and working files, or to move a project to another drive. Under WSL, see also [Shrink the Linux disk](docs/GUIDE.md#shrink-the-linux-disk).
 
-## Troubleshooting
-
-Start with **Settings > Diagnostics**.
-
-| Problem | Solution |
-| --- | --- |
-| Claude Code not found | Install it, or set `AVS_CLAUDE_BIN`. Then choose Check again. |
-| Claude Code not signed in | Run `claude` in a terminal, then `/login`. |
-| Task isolation fails | The kernel lacks Landlock. Under WSL, run `wsl --update` in Windows. |
-| Address already in use | Set another `AVS_PORT` in `.env`. |
-| No copy in the output folder | See Output folder in Diagnostics. The app tries again every minute. |
-| The access key is lost | It is in `config/access_key`. Delete the file and restart for a new key. |
-| A task stopped after silence | A render was longer than the limit. Raise "Stop after silence" in Settings. |
-| A video does not play | Ask for H.264 with AAC in MP4. Any file can be downloaded. |
-| File monitoring unavailable | Usually the inotify limit: `sudo sysctl fs.inotify.max_user_watches=524288`. A regular scan continues meanwhile. |
-| Files on `/mnt/c` appear late | Windows drives send no notifications. Keep the data in the Linux file system. |
-
-The server log is `task_data/server.log`.
-
-## Development
+### 7. Run the tests
 
 ```bash
 .venv/bin/pip install -e 'app/backend[dev]'
-cd app/backend && ../../.venv/bin/python -m pytest -n 8      # real server and sandbox, stand-in for Claude
-AVS_LIVE=1 ../../.venv/bin/python -m pytest -k real_claude   # one small task with your Claude account
-AVS_LIVE=1 ../../.venv/bin/python -m pytest -k windows_blender   # a small render with Blender on Windows
-cd ../frontend && npx tsc --noEmit && npx eslint && npm run build && npx playwright test
+(cd app/backend && ../../.venv/bin/python -m pytest -n 8)
+
+cd app/frontend
+npx playwright install chromium
+npx tsc --noEmit && npx eslint && npm run build
+npx playwright test
 ```
 
-The browser tests need Chromium once: `npx playwright install chromium`. API documentation of the running app: `/api/docs`. Design, plan and risks: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+These tests use a stand-in for Claude, so they use no quota. Two live tests in `app/backend` run only when you ask for them:
+
+```bash
+AVS_LIVE=1 ../../.venv/bin/python -m pytest -k real_claude       # a small task with your Claude account
+AVS_LIVE=1 ../../.venv/bin/python -m pytest -k windows_blender   # a small render with Blender on Windows
+```
+
+## References
+
+**Project guides**
+
+- [User guide](docs/GUIDE.md): settings, tools, storage, backup, security and troubleshooting
+- [Architecture](docs/ARCHITECTURE.md): design, decisions, risks and limits
+- [Settings file](.env.example): every option for `.env`
+- API reference: <http://127.0.0.1:8780/api/docs> while the app is running
+
+**Main tools**
+
+- [Claude Code](https://code.claude.com/docs)
+- [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://docs.sqlalchemy.org/), [Next.js](https://nextjs.org/docs), [Tailwind CSS](https://tailwindcss.com/docs), [shadcn/ui](https://ui.shadcn.com/)
+- [FFmpeg](https://ffmpeg.org/documentation.html), [Remotion](https://www.remotion.dev/docs) (check its [licence](https://www.remotion.dev/docs/license) for company use), [Blender](https://docs.blender.org/), [Manim](https://docs.manim.community/), [ComfyUI](https://docs.comfy.org/)
+- [Landlock](https://docs.kernel.org/userspace-api/landlock.html), the kernel feature that isolates tasks

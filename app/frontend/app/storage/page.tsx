@@ -37,7 +37,7 @@ export default function StoragePage() {
             {disk.wsl_disk && (
               <p className="max-w-[80ch] text-muted-foreground">
                 <span title={disk.wsl_disk.path} className="underline decoration-dotted underline-offset-3">The Linux disk</span> takes {bytes(disk.wsl_disk.size)} on {disk.drive} and holds {bytes(disk.wsl_disk.used)}. It grows by itself but does not shrink.
-                {spare > 5 * 1024 ** 3 && ` About ${bytes(spare)} can be returned to Windows. README.md explains how, under “Shrink the Linux disk”.`}
+                {spare > 5 * 1024 ** 3 && ` About ${bytes(spare)} can be returned to Windows. docs/GUIDE.md explains how, under “Shrink the Linux disk”.`}
               </p>
             )}
           </Panel>
