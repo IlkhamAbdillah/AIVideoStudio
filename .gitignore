@@ -1,0 +1,28 @@
+# secrets and local data
+.env
+.env.*
+!.env.example
+/projects/
+/output/
+/global_rules/
+/task_data/
+/database/
+/config/*
+!/config/tools.example.json
+
+# python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# node
+node_modules/
+.next/
+/app/frontend/out/
+next-env.d.ts
+*.tsbuildinfo
+.e2e/
+test-results/
+playwright-report/

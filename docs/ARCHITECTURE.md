@@ -1,0 +1,69 @@
+# Architecture
+
+One Python process serves the API, live events and the dashboard, and starts one Claude Code process per task.
+
+```
+Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
+                                          ├─ SQLite: projects, tasks, versions, activity
+                                          ├─ library + watcher: project folders → database
+                                          ├─ adapters: AI Voice Studio, ComfyUI, FFmpeg, …
+                                          └─ runner ─ sandbox ─ claude --print
+                                                                  ├─ permission hook → app
+                                                                  └─ Bash → stricter sandbox → `studio` command → app
+```
+
+## Modules
+
+| Module (`app/backend/avs/`) | Task |
+| --- | --- |
+| `runner.py` | Queue, locks, processes, live status, cancel, retry, recovery after a crash |
+| `claude_cli.py` | The only place that knows Claude Code's options and output |
+| `context.py` | What Claude receives: rules in the system prompt, the request as the prompt |
+| `validation.py` | Checks results without relying on Claude's word |
+| `sandbox.py`, `policy.py` | Kernel limits, and the allow, refuse or ask decision for each tool call |
+| `library.py`, `watcher.py` | Assets, versions and videos from the files on disk |
+| `exporter.py` | Copies finished videos to the output folder, in its own thread |
+| `storage.py` | Sizes, clean-up, moving a project to another drive and back |
+| `rules.py` | Rule files, their versions and precedence |
+| `studio.py`, `api.py`, `agent_api.py` | Operations, dashboard API, API for running tasks |
+| `adapters/` | One file per external service, with one common interface |
+
+`app/agent_tools/` runs inside the sandbox: launcher, permission hook and the `studio` command. `app/frontend/` is a static Next.js export; the page for a project is `/project?id=1&tab=videos`.
+
+## Decisions
+
+- **The disk is the truth for files.** The database holds facts about them. Notifications give speed; a regular comparison gives certainty.
+- **Status comes from events.** "Rendering", for example, means that a render command is running. There are no percentages, because Claude Code does not report any.
+- **A task succeeds only if** Claude Code exits cleanly, returns the structured result, and final videos pass ffprobe checks for size, frame rate and codec.
+- **Locks.** A task for one format "only" locks that format; every other task locks the project. Tasks of different projects run in parallel up to the limit.
+- **Rules are read-only for tasks.** Each task records the rule versions it used.
+- **Final videos are never overwritten.** Each is hard-linked into `.versions/videos` and write-protected.
+- **The output folder holds copies.** Work happens on the Linux drive, because hard links, change notifications and kernel limits work reliably there.
+- **Windows Blender is started by the app,** not by the task, with a private copy of the script the user approved. It is stopped through its Windows process number.
+- **A stored project is frozen.** On a Windows drive there are no reliable permissions, times or notifications, so it is only read there. A move copies, reads back, compares, renames, updates the database and then deletes the original. A journal in `task_data/moves` lets the next start finish or undo an interrupted move.
+- **Clean-up needs the digest of the list the user saw,** so files that appeared later are not deleted.
+- **Lock order.** Code may take the runner's lock inside a database write, so never open a database write while holding the runner's lock.
+
+## Implementation plan
+
+All phases are built.
+
+1. Foundation: configuration, database, migrations, access protection
+2. Projects, formats, rule files and versions
+3. Claude Execution Manager: sandbox, hook, stream parsing, queue, recovery
+4. Library: watcher, assets, versions, videos, streaming
+5. Integrations and the `studio` command
+6. Dashboard with live updates
+7. Tests: backend, browser, live Claude; documentation
+
+## Risks and limits
+
+- **Network is not isolated.** Landlock version 1 controls files only. With web access off, web tools and download commands are refused, but a script could still open a connection.
+- **The command policy reads text and can be fooled,** for example by a script that deletes files. The kernel limits still apply: such a script cannot leave its project.
+- **Blender on Windows is outside the isolation.** The user approves the script text, but the script can load other files, such as the `.blend` file or a Python file of the project, that are not shown.
+- **Files a task may write can be damaged by it.** Copies are kept of files up to the limit in Settings (10 MB). A larger file that is rewritten in place loses its earlier content. Landlock version 1 also does not cover `truncate`, so it cannot stop a file outside the project from being emptied by a program that calls it directly.
+- **Claude Code needs its own sign-in,** so its process can read its configuration folder. Shell commands started by it cannot.
+- **Claude Code changes.** At start the app checks that every option it uses exists, and Diagnostics reports missing ones.
+- **Consistency is judged by Claude.** The app verifies technical facts, not whether a character looks the same.
+- **Usage limits.** Tasks spend the quota of your Claude account.
+- **One user.** There are no accounts or roles.

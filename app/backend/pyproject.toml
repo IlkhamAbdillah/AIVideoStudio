@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-video-studio"
+version = "0.1.0"
+description = "Local production manager for videos made by Claude Code"
+requires-python = ">=3.12"
+dependencies = [
+  "alembic>=1.13",
+  "fastapi>=0.115",
+  "httpx>=0.27",
+  "pydantic>=2.8",
+  "pydantic-settings>=2.4",
+  "sqlalchemy>=2.0.30",
+  "uvicorn>=0.30",
+  "watchfiles>=0.22",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6"]
+
+[tool.setuptools]
+packages = ["avs", "avs.adapters"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["live: runs the real Claude Code CLI and uses quota (AVS_LIVE=1)"]
+
+[tool.ruff]
+line-length = 160
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003", "RUF012", "B008", "PTH208", "SIM102", "SIM105", "SIM108", "PTH105", "PTH112", "PTH116", "UP031"]

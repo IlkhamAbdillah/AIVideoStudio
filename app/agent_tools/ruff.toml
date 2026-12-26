@@ -1,0 +1,4 @@
+extend = "../backend/pyproject.toml"
+# These files run with the system Python and touch paths at a low level, so they stay plain.
+[lint]
+ignore = ["UP031", "BLE001", "PTH"]

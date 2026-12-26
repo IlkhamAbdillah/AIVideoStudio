@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+"""A stand-in for Claude Code, used by tests only.
+
+It speaks the same command line and stream-json format, runs inside the real
+sandbox, calls the real permission hook and uses the real shell prefix. What it
+does is written in the instruction, one [[action]] after the other:
+
+  [[bash COMMAND]]  [[write PATH|TEXT]]  [[sleep SECONDS]]  [[result JSON]]
+  [[error TEXT]]  [[exit CODE]]  [[once ACTION]] (only on the first attempt)
+"""
+
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+FLAGS = """--print --output-format --verbose --restricted --tools --settings --permission-mode --strict-mcp-config
+--permission-prompts --json-schema --append-system-prompt[-file] --system-prompt-snapshot --resume --max-budget-usd --effort --model"""
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("9.9.9 (Claude Code)")
+    sys.exit()
+if args == ["--help"]:
+    print(FLAGS)
+    sys.exit()
+if args[:2] == ["auth", "status"]:
+    signed_out = pathlib.Path(os.environ.get("FAKE_SIGNED_OUT", "/nonexistent")).exists()
+    print(json.dumps({"loggedIn": not signed_out, "authMethod": "test", "email": "private@example.com"}))
+    sys.exit(1 if signed_out else 0)
+
+
+def value(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+def emit(**event):
+    print(json.dumps(event), flush=True)
+
+
+settings = json.loads(pathlib.Path(value("--settings")).read_text())
+system = pathlib.Path(value("--append-system-prompt-file")).read_text()
+prompt = sys.stdin.read()
+session = value("--resume") or f"session-{os.getpid()}"
+emit(type="system", subtype="init", session_id=session, model=value("--model") or "fake-model")
+counter = 0
+
+
+def tool(name, data):
+    """Ask the hook, then act, as Claude Code does."""
+    global counter
+    counter += 1
+    identifier = f"tool-{counter}"
+    emit(type="assistant", message={"content": [{"type": "tool_use", "id": identifier, "name": name, "input": data}]})
+    hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]
+    done = subprocess.run([hook["command"], *hook["args"]], input=json.dumps({"tool_name": name, "tool_input": data}),
+                          capture_output=True, text=True)
+    denied = json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if done.stdout.strip() else None
+    if denied:
+        text, bad = denied, True
+    elif name == "Bash":
+        ran = subprocess.run([os.environ["CLAUDE_CODE_SHELL_PREFIX"], data["command"]], capture_output=True, text=True)
+        text, bad = (ran.stdout + ran.stderr) or "(no output)", ran.returncode != 0
+    else:
+        try:
+            path = pathlib.Path(data["file_path"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data["content"])
+            text, bad = "File created", False
+        except OSError as error:
+            text, bad = str(error), True
+    emit(type="user", message={"content": [{"type": "tool_result", "tool_use_id": identifier, "content": text, "is_error": bad}]})
+
+
+report = {
+    "outcome": "completed", "summary": "Done.", "deliverables": [], "rules_checked": re.findall(r'<rule_file name="([^"]+)"', system),
+    "consistency": {"checked": True, "notes": "", "issues": []}, "rule_conflicts": [],
+}
+request = prompt.rsplit("## Request", 1)[-1].rsplit("The request was:", 1)[-1]
+for action in re.findall(r"\[\[(.*?)\]\]", request, re.S):
+    if action.startswith("once "):
+        if "--resume" in args:
+            continue
+        action = action[5:]
+    verb, _, rest = action.partition(" ")
+    if verb == "bash":
+        tool("Bash", {"command": rest})
+    elif verb == "write":
+        path, _, text = rest.partition("|")
+        tool("Write", {"file_path": os.path.abspath(path), "content": text})
+    elif verb == "sleep":
+        time.sleep(float(rest))
+    elif verb == "result":
+        report.update(json.loads(rest))
+    elif verb == "exit":
+        print("fake crash", file=sys.stderr)
+        sys.exit(int(rest))
+    elif verb == "error":
+        emit(type="result", subtype="success", is_error=True, result=rest)
+        sys.exit(1)
+emit(type="assistant", message={"content": [{"type": "text", "text": "All done."}]})
+emit(type="result", subtype="success", is_error=False, result="ok", structured_output=report, total_cost_usd=0.01, num_turns=counter,
+     usage={"input_tokens": 10, "output_tokens": 5})

@@ -1,0 +1,11 @@
+[
+  {
+    "name": "my_tts",
+    "title": "My speech tool",
+    "kind": "voice",
+    "check": ["my-tts", "--version"],
+    "usage": "my-tts --text-file FILE --out FILE.wav",
+    "fix": "Install my-tts.",
+    "about": "Local narration."
+  }
+]
