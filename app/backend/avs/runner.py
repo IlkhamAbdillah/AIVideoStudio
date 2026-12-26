@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from . import context, rules, validation
 from .activity import record
 from .adapters.registry import Registry
-from .claude_cli import INSTALL_HINT, LOGIN_HINT, ClaudeCli, classify_failure, phase_of, result_text
+from .claude_cli import INSTALL_HINT, LOGIN_HINT, TOOLS, WEB_TOOLS, ClaudeCli, CliInfo, classify_failure, phase_of, result_text
 from .config import Env, Layout, Preferences
 from .db import Database
 from .errors import StudioError
@@ -156,7 +156,7 @@ class Runner:
             execution = executions[task.id]
             if execution and execution.pid and execution.pid_started and process_started(execution.pid) == execution.pid_started:
                 self._signal_group(execution.pid, signal.SIGKILL)
-            self._kill_marked(task.id)
+            self.kill_marked(task.id)
         with self.db.write() as session:
             session.execute(update(Approval).where(Approval.status == "pending").values(status="expired", decided_at=now()))
             for row in stale:
@@ -311,8 +311,7 @@ class Runner:
             self._announce(run.task_id)
             self.wake()
 
-    def _attempt(self, run: Running) -> None:
-        preferences = self.preferences()
+    def usable_cli(self) -> CliInfo:
         info = self.cli.inspect(max_age=60)
         if not info.path:
             raise Failure("claude_missing", "Claude Code is not installed on this computer.", INSTALL_HINT)
@@ -321,7 +320,11 @@ class Runner:
                           "Update it with `claude update`.")  # fmt: skip
         if not info.signed_in:
             raise Failure("not_signed_in", info.problem or "Claude Code is not signed in.", LOGIN_HINT)
+        return info
 
+    def _attempt(self, run: Running) -> None:
+        preferences = self.preferences()
+        info = self.usable_cli()
         self._log(run, "phase", "Preparing: reading rules, project files and tools")
         self.library.sync_project(run.project_id, final=True)
         tools = self.registry.guide()
@@ -353,16 +356,17 @@ class Runner:
         environment = run.sandbox.prepare(
             info.path,
             {
-                "AVS_TASK_ID": self._marker(run.task_id),
+                "AVS_TASK_ID": self.marker(run.task_id),
                 "AVS_TASK_TOKEN": run.token,
                 "AVS_PROJECT_DIR": str(run.project_dir),
                 "AVS_AGENT_URL": f"http://127.0.0.1:{self.env.port}/api/agent",
             },
         )
+        tools = (*TOOLS, *(WEB_TOOLS if preferences.allow_web else ()))
+        settings = run.sandbox.settings(preferences.approval_timeout_minutes, tools=tools, matcher="Bash|Edit|Write|Read|WebFetch")
         command = self.cli.command(
-            info, settings=run.sandbox.settings(preferences.approval_timeout_minutes, preferences.allow_web), system_prompt=system,
-            schema=context.RESULT_SCHEMA, resume=resume, model=preferences.model, effort=preferences.effort,
-            budget=preferences.max_budget_usd, web=preferences.allow_web,
+            info, settings=settings, system_prompt=system, schema=context.RESULT_SCHEMA, resume=resume, model=preferences.model, effort=preferences.effort,
+            budget=preferences.max_budget_usd, tools=tools,
         )  # fmt: skip
         log_name = f"logs/task-{run.task_id:06d}-attempt-{attempt}.jsonl"
         if run.cancel.is_set():
@@ -406,13 +410,19 @@ class Runner:
         last = session.scalar(select(TaskExecution).where(TaskExecution.task_id == task.id).order_by(TaskExecution.id.desc()).limit(1))
         if resume:
             return context.resume_prompt(task, (last and last.stderr_tail) or "the run was stopped or failed")
+        revision = session.scalar(select(Revision).where(Revision.task_id == task.id))
+        return context.task_prompt(task, self.project_state(session, project, before=task.id), revision.affected_files if revision else [])
+
+    @staticmethod
+    def project_state(session: Session, project: Project, before: int | None = None) -> list[str]:
+        """What Claude is told about a project; `before` leaves out that task and later ones."""
         assets = list(session.scalars(select(Asset).where(Asset.project_id == project.id, Asset.missing_at.is_(None)).order_by(Asset.path)))
         listed = [a for a in assets if not a.path.startswith(("references/", "revisions/", "logs/")) and "/" in a.path]
         references = [a.path for a in assets if a.path.startswith("references/")]
         videos = list(session.scalars(select(VideoOutput).where(VideoOutput.project_id == project.id).order_by(VideoOutput.id.desc()).limit(12)))
-        history = list(session.scalars(select(Task).where(Task.project_id == project.id, Task.id < task.id).order_by(Task.id.desc()).limit(8)))
-        revision = session.scalar(select(Revision).where(Revision.task_id == task.id))
-        return context.task_prompt(project, task, listed, videos, history, references, revision.affected_files if revision else [])
+        query = select(Task).where(Task.project_id == project.id).order_by(Task.id.desc()).limit(8)
+        history = list(session.scalars(query.where(Task.id < before) if before else query))
+        return context.project_state(project, listed, videos, history, references)
 
     @staticmethod
     def _shown(command: list[str]) -> list[str]:
@@ -548,15 +558,15 @@ class Runner:
             except subprocess.TimeoutExpired:
                 self._signal_group(process.pid, signal.SIGKILL)
                 process.wait(timeout=KILL_AFTER)
-        self._kill_marked(run.task_id)
+        self.kill_marked(run.task_id)
         return process.returncode
 
-    def _marker(self, task_id: int) -> str:
+    def marker(self, task_id: int | str) -> str:
         return f"{self._installation}-{task_id}"
 
-    def _kill_marked(self, task_id: int) -> None:
+    def kill_marked(self, task_id: int | str) -> None:
         """End anything the task left behind, wherever it moved in the process tree. Found by its environment."""
-        marker = f"AVS_TASK_ID={self._marker(task_id)}".encode()
+        marker = f"AVS_TASK_ID={self.marker(task_id)}".encode()
         if not os.path.isdir("/proc"):
             return
         for _ in range(3):

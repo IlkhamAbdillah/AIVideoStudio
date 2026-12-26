@@ -77,6 +77,13 @@ export type Settings = {
   values: Preferences; folders: Record<string, Location>; output: Location & { default: boolean; problem: string | null }; server: { address: string; login_required: boolean; version: string; remote_access: boolean };
 };
 
+export type ChatHead = { id: number; project_id: number; title: string; updated_at: string; answering: boolean };
+export type ChatMessage = {
+  id: number; role: "user" | "assistant"; text: string; status: "running" | "done" | "failed" | "cancelled"; error: string | null; error_hint: string | null;
+  activity: string | null; created_at: string;
+};
+export type Chat = ChatHead & { messages: ChatMessage[] };
+
 export type Move = { to: "storage" | "workspace"; phase: "counting" | "copying" | "checking" | "finishing" | "done"; done: number; total: number; files: number; error: string | null; active: boolean };
 export type StorageOverview = {
   disk: { free: number; total: number; drive: string | null; wsl_disk: { path: string; size: number; used: number } | null };

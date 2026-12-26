@@ -20,11 +20,13 @@ from .paths import display_path, existing_file, inside, open_in_file_manager, pi
 from .runner import FINISHED
 from .schemas import (
     DEFAULT_FORMATS,
+    ChatIn,
     CleanupIn,
     DecisionIn,
     IntegrationIn,
     LoginIn,
     MoveIn,
+    NewChatIn,
     PreferencesIn,
     ProjectIn,
     ProjectPatch,
@@ -645,6 +647,44 @@ def open_output_folder(studio: S, project_id: int | None = None, video_id: int |
         raise not_found("The output folder")
     open_in_file_manager(target)
     return {"opened": str(target)}
+
+
+@router.get("/chats", tags=["chat"])
+def list_chats(project_id: int, studio: S) -> dict:
+    with studio.db.read() as session:
+        studio.project(session, project_id)
+    return {"chats": studio.chats.list(project_id)}
+
+
+@router.post("/chats", tags=["chat"], status_code=201)
+def new_chat(body: NewChatIn, studio: S) -> dict:
+    """A conversation about a project. Claude can read and answer here, but not change anything."""
+    return studio.chats.view(studio.chats.send(lambda session: studio.project(session, body.project_id), None, body.message))
+
+
+@router.get("/chats/{chat_id}", tags=["chat"])
+def get_chat(chat_id: int, studio: S) -> dict:
+    return studio.chats.view(chat_id)
+
+
+@router.post("/chats/{chat_id}/messages", tags=["chat"], status_code=201)
+def send_message(chat_id: int, body: ChatIn, studio: S) -> dict:
+    def owner(session):
+        return studio.project(session, studio.chats.chat(session, chat_id).project_id)
+
+    return studio.chats.view(studio.chats.send(owner, chat_id, body.message))
+
+
+@router.post("/chats/{chat_id}/stop", tags=["chat"])
+def stop_answer(chat_id: int, studio: S) -> dict:
+    studio.chats.cancel(chat_id)
+    return {"stopping": True}
+
+
+@router.delete("/chats/{chat_id}", tags=["chat"])
+def delete_chat(chat_id: int, studio: S) -> dict:
+    studio.chats.delete(chat_id)
+    return {"deleted": True}
 
 
 @router.get("/storage", tags=["storage"])

@@ -155,19 +155,18 @@ class TaskSandbox:
             **marker,
         }
 
-    def settings(self, approval_minutes: int, web: bool) -> Path:
+    def settings(self, approval_minutes: int, *, tools: tuple[str, ...], matcher: str) -> Path:
         hook = {
             "type": "command",
             "command": python(),
             "args": ["-I", str(AGENT_TOOLS / "authorize.py")],
             "timeout": approval_minutes * 60 + 120,
         }
-        allow = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", *(["WebSearch", "WebFetch"] if web else [])]
         return self._write(
             "settings.json",
             {
-                "permissions": {"allow": allow, "disableBypassPermissionsMode": "disable"},
-                "hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|Read|WebFetch", "hooks": [hook]}]},
+                "permissions": {"allow": list(tools), "disableBypassPermissionsMode": "disable"},
+                "hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]},
                 "includeCoAuthoredBy": False,
             },
         )

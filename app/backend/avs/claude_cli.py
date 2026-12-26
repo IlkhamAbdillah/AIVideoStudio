@@ -29,8 +29,10 @@ OPTIONAL = {
     "--max-budget-usd": "spending limit",
     "--effort": "effort setting",
     "--model": "model setting",
+    "--include-partial-messages": "chat answers that appear while they are written",
 }
 TOOLS = ("Bash", "Read", "Edit", "Write", "Glob", "Grep")
+READ_TOOLS = ("Read", "Glob", "Grep")
 WEB_TOOLS = ("WebSearch", "WebFetch")
 INSTALL_HINT = "Install Claude Code from https://code.claude.com/docs/en/setup, then check again."
 LOGIN_HINT = "Run `claude auth login` in a terminal on this computer, then check again."
@@ -115,14 +117,13 @@ class ClaudeCli:
         self._info = None
 
     def command(
-        self, info: CliInfo, *, settings: Path, system_prompt: Path, schema: dict, resume: str | None,
-        model: str = "", effort: str = "", budget: float = 0, web: bool = True,
+        self, info: CliInfo, *, settings: Path, system_prompt: Path, schema: dict | None, resume: str | None,
+        tools: tuple[str, ...], model: str = "", effort: str = "", budget: float = 0, partial: bool = False,
     ) -> list[str]:  # fmt: skip
         """The prompt itself goes to standard input."""
-        tools = ",".join((*TOOLS, *(WEB_TOOLS if web else ())))
         command = [
             info.path, "--print", "--output-format", "stream-json", "--verbose",
-            "--restricted", "--tools", tools, "--settings", str(settings), "--permission-mode", "dontAsk",
+            "--restricted", "--tools", ",".join(tools), "--settings", str(settings), "--permission-mode", "dontAsk",
         ]  # fmt: skip
 
         def add(flag: str, *values: str) -> None:
@@ -133,7 +134,10 @@ class ClaudeCli:
         add("--permission-prompts", "none")
         add("--append-system-prompt-file", str(system_prompt))
         add("--system-prompt-snapshot", "off")
-        add("--json-schema", json.dumps(schema, separators=(",", ":")))
+        if schema:
+            add("--json-schema", json.dumps(schema, separators=(",", ":")))
+        if partial:
+            add("--include-partial-messages")
         if model:
             add("--model", model)
         if effort:

@@ -73,7 +73,7 @@ def main() -> int:
         install_python()
         build_dashboard()
     except subprocess.CalledProcessError as error:
-        print(f"\nSetup failed (exit code {error.returncode}). See Troubleshooting in README.md.", file=sys.stderr)
+        print(f"\nSetup failed (exit code {error.returncode}). See Troubleshooting in docs/GUIDE.md.", file=sys.stderr)
         return 1
     for program, reason in (("ffmpeg", "Videos cannot be made or checked without it."), ("claude", "Tasks cannot run without Claude Code.")):
         if shutil.which(program) is None:

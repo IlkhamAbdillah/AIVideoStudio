@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from . import rules
 from .activity import record
 from .adapters.registry import Registry
+from .chat import Chats
 from .claude_cli import ClaudeCli
 from .config import Env, Layout, Preferences
 from .db import Database
@@ -52,6 +53,8 @@ class Studio:
         self.exporter = Exporter(self.layout, self.db, self.bus, self.library, self.output_dir)
         self.runner = Runner(env, self.layout, self.db, self.bus, self.library, self.registry, self.cli, self.preferences)
         self.storage = Storage(self.layout, self.db, self.bus, self.library, self.runner, self.output_dir)
+        self.chats = Chats(self.runner, self.storage.require_workspace)
+        self.storage.chatting = self.chats.busy
         self.watcher = Watcher(self.library, env.force_polling)
         self._backup_stop = threading.Event()
 
@@ -68,6 +71,7 @@ class Studio:
         with self.db.write() as session:
             rules.ensure(session, self.layout, None)
         self.storage.recover()
+        self.chats.start()
         self.runner.start()
         self.watcher.start()
         self.exporter.start()
@@ -76,6 +80,7 @@ class Studio:
     def stop(self) -> None:
         self._backup_stop.set()
         self.bus.close()
+        self.chats.stop()
         self.runner.stop()
         self.storage.stop()
         self.watcher.stop()
@@ -208,6 +213,8 @@ class Studio:
                 raise invalid("Type the exact project name to confirm.", code="confirmation_required")
             if self._active(session, project_id):
                 raise conflict("This project has tasks that are queued or running.", "Cancel them first.")
+            if self.chats.busy(project_id):
+                raise conflict("Claude is still answering in the chat of this project.", "Wait for the answer or stop it first.")
             if project_id in self.library.paused:
                 self.storage.require_workspace(project)
             root = self.library.root(project)

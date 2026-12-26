@@ -83,6 +83,20 @@
   }
 }
 
+/* Answers of the chat, written in Markdown. */
+.prose-chat {
+  @apply leading-relaxed break-words;
+  > * + * { @apply mt-3; }
+  h1, h2, h3, h4 { @apply mt-5 font-semibold; }
+  ul { @apply list-disc space-y-1 pl-5; }
+  ol { @apply list-decimal space-y-1 pl-5; }
+  blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
+  code { @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]; }
+  pre { @apply overflow-x-auto rounded-lg bg-muted p-3 whitespace-pre-wrap; }
+  pre code { @apply bg-transparent p-0; }
+  th, td { @apply border px-3 py-1.5 text-left align-top; }
+}
+
 .live-dot {
   animation: live 1.8s ease-in-out infinite;
 }

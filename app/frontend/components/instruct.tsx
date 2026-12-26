@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type Project, type Target, type TaskDetail } from "@/lib/api";
+import { drafts } from "@/lib/draft";
 import { FORMAT_NAME, TASK_TYPES } from "@/lib/format";
 import { refresh, useAction } from "@/lib/hooks";
 
@@ -29,7 +30,7 @@ export function Instruct({ project }: { project: Project }) {
   const hasVideo = project.formats.some((f) => f.latest_video);
   const [type, setType] = useState(hasVideo ? "scene_revision" : "production");
   const [target, setTarget] = useState<Target>(enabled.length === 2 ? "both" : enabled[0]);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => drafts.get(project.id) ?? ""); // from the chat
   const [scene, setScene] = useState("");
   const [files, setFiles] = useState("");
   const [alone, setAlone] = useState(false);
@@ -53,6 +54,7 @@ export function Instruct({ project }: { project: Project }) {
         }), "Task added to the queue");
         key.current = null;
         if (task) {
+          drafts.delete(project.id);
           await refresh("/tasks", "/projects");
           router.push(`/task?id=${task.id}`);
         }

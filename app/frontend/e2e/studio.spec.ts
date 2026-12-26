@@ -149,6 +149,32 @@ test("files on disk appear by themselves, uploads work, previews open", async ({
   await expect(page.getByRole("button", { name: /^guide.png/ })).toBeVisible();
 });
 
+test("the chat answers, and hands an idea to the instruction form", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Chatty", ["long"]);
+  await page.goto(`/project?id=${p.id}&tab=chat`);
+  await page.getByLabel("Message").fill("An idea? [[say Open with **a soda bottle**.]] [[sleep 2]]");
+  await page.getByLabel("Message").press("Enter");
+  await expect(page.locator("strong", { hasText: "a soda bottle" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop answering" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await page.getByLabel("Message").fill("[[say Here it is:\n\n```instruction\nMake a video that opens with soda.\n```]]");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("button", { name: "Use as instruction" })).toBeVisible();
+  await page.screenshot({ path: "test-results/chat.png" });
+  await page.getByRole("button", { name: "Use as instruction" }).click();
+  await expect(page.getByLabel("What should Claude do?")).toHaveValue("Make a video that opens with soda.");
+  await expect(page.getByText("None yet.")).toBeVisible(); // nothing was sent
+  await page.getByRole("link", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByRole("heading", { name: "Talk about “Chatty”" })).toBeVisible();
+  for (const width of [1360, 700, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const nav = page.getByRole("navigation", { name: "Project" });
+    expect(await nav.evaluate((e) => [getComputedStyle(e).overflowX, getComputedStyle(e).overflowY, e.scrollWidth <= e.clientWidth])).toEqual(["visible", "visible", true]);
+  }
+});
+
 test("cleaning up deletes the chosen group only", async ({ page }) => {
   await signIn(page);
   const p = await project(page, "Clean me");

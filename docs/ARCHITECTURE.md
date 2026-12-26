@@ -17,6 +17,7 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 | Module (`app/backend/avs/`) | Task |
 | --- | --- |
 | `runner.py` | Queue, locks, processes, live status, cancel, retry, recovery after a crash |
+| `chat.py` | Conversations about a project: read-only, outside the queue |
 | `claude_cli.py` | The only place that knows Claude Code's options and output |
 | `context.py` | What Claude receives: rules in the system prompt, the request as the prompt |
 | `validation.py` | Checks results without relying on Claude's word |
@@ -41,6 +42,7 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **The output folder holds copies.** Work happens on the Linux drive, because hard links, change notifications and kernel limits work reliably there.
 - **Windows Blender is started by the app,** not by the task, with a private copy of the script the user approved. It is stopped through its Windows process number.
 - **A stored project is frozen.** On a Windows drive there are no reliable permissions, times or notifications, so it is only read there. A move copies, reads back, compares, renames, updates the database and then deletes the original. A journal in `task_data/moves` lets the next start finish or undo an interrupted move.
+- **A chat is not a task.** It gets only reading tools, its own hook route with its own token, and a sandbox without a writable project folder. It takes no lock. Moving, cleaning and deleting a project wait until its answer has ended.
 - **Clean-up needs the digest of the list the user saw,** so files that appeared later are not deleted.
 - **Lock order.** Code may take the runner's lock inside a database write, so never open a database write while holding the runner's lock.
 

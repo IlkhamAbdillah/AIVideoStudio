@@ -49,6 +49,7 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 ## Main features
 
 - **From instruction to finished video**, in long-form (16:9), short-form (9:16) or both. Each format is composed separately, not cropped from the other.
+- **Project chat** for ideas, scripts and feedback. Claude knows the project but can only read there. Videos are made only from instructions.
 - **Three levels of rules:** global rules, project rules and scene instructions. If a request conflicts with a rule, the task stops and asks you.
 - **Revisions by description** of a script, scene, visual, the audio or the whole video. Earlier versions stay available.
 - **Production queue** with a live log, cancel, retry and continue. Tasks of different projects can run at the same time.
@@ -156,7 +157,11 @@ Open **Rules** in the project and replace the starting text. For example, in **V
 
 You can also add pictures and documents under **Assets > references**.
 
-### 4. Give an instruction
+### 4. Think it through in the chat (optional)
+
+Open **Chat** in the project to look for ideas or to discuss the script. Claude can read the project, but cannot change files or start work there. If it suggests an instruction, **Use as instruction** puts the text into the form on **Instructions**, where you can edit and send it.
+
+### 5. Give an instruction
 
 Open **Instructions**, choose **New production** and describe the video:
 
@@ -169,7 +174,7 @@ Use Remotion for 2D animation, and add subtitles.
 
 Select **Send to Claude**. The task page shows the live log. Claude may ask for permission, for example to install Remotion, or for a decision. Tasks use the limits of your Claude account.
 
-### 5. Watch and revise
+### 6. Watch and revise
 
 Open **Videos** to watch the result. To change it, send a revision under **Instructions**. For example, choose **Scene revision**, enter `scene_005` and write:
 
@@ -179,11 +184,11 @@ Make the ash column higher and add more lava sparks. Do not change the narration
 
 The result is a new version. The old one stays.
 
-### 6. Free up space
+### 7. Free up space
 
 Open **Storage** to delete drafts and working files, or to move a project to another drive. Under WSL, see also [Shrink the Linux disk](docs/GUIDE.md#shrink-the-linux-disk).
 
-### 7. Run the tests
+### 8. Run the tests
 
 ```bash
 .venv/bin/pip install -e 'app/backend[dev]'
@@ -195,10 +200,10 @@ npx tsc --noEmit && npx eslint && npm run build
 npx playwright test
 ```
 
-These tests use a stand-in for Claude, so they use no quota. Two live tests in `app/backend` run only when you ask for them:
+These tests use a stand-in for Claude, so they use no quota. Three live tests in `app/backend` run only when you ask for them:
 
 ```bash
-AVS_LIVE=1 ../../.venv/bin/python -m pytest -k real_claude       # a small task with your Claude account
+AVS_LIVE=1 ../../.venv/bin/python -m pytest -k real_claude       # a small task and a short chat with your Claude account
 AVS_LIVE=1 ../../.venv/bin/python -m pytest -k windows_blender   # a small render with Blender on Windows
 ```
 

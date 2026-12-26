@@ -55,8 +55,7 @@ def authorize(call: ToolCall, run: Run, request: Request) -> dict:
         decision = policy.judge_file(call.tool, detail, run.policy, run.extra_read, [w.resolve() for w in run.writable])
     elif call.tool == "WebFetch":
         detail = str(call.input.get("url", ""))
-        local = re.match(r"^\w+://(localhost|127\.|0\.0\.0\.0|\[|10\.|192\.168\.|169\.254\.)", detail)
-        decision = policy.Decision("deny", "Tasks may not open local addresses.") if local else policy.Decision("allow")
+        decision = policy.judge_url(detail)
     else:
         decision = policy.Decision("deny", f"The tool {call.tool} is not available to tasks.")
     if decision.action == "allow":
@@ -67,6 +66,17 @@ def authorize(call: ToolCall, run: Run, request: Request) -> dict:
                    project_id=run.project_id, task_id=run.task_id, reason=decision.reason)  # fmt: skip
         return {"decision": "deny", "reason": decision.reason}
     return {"decision": "pending", "approval_id": ask(studio, run, call.tool, decision.reason, detail)}
+
+
+@router.post("/chat/authorize")
+def authorize_chat(call: ToolCall, request: Request) -> dict:
+    """The hook of a chat. Its token opens no other route, and nothing here can be approved by the user."""
+    chats = request.app.state.studio.chats
+    turn = chats.by_token(request.headers.get("authorization", "").removeprefix("Bearer ").strip())
+    if turn is None or turn.rules is None:
+        raise StudioError("unauthorized", "This is only available to a running chat.", status=401)
+    decision = chats.judge(turn, call.tool, call.input)
+    return {"decision": decision.action, "reason": decision.reason}
 
 
 def ask(studio: Studio, run: Running, tool: str, reason: str, detail: str) -> int:

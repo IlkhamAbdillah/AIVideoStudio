@@ -20,6 +20,7 @@ const AFFECTED: Record<string, string[]> = {
   assets: ["/assets", "/projects", "/activity"],
   videos: ["/projects", "/overview", "/tasks"],
   project: ["/projects", "/overview", "/activity", "/storage"],
+  chat: ["/chats"],
   rules: ["/rules", "/projects"],
   approvals: ["/approvals", "/overview", "/tasks"],
   resync: ["/"],

@@ -18,7 +18,7 @@ npx playwright test
 
 ## Map
 
-- `app/backend/avs/`: FastAPI, SQLAlchemy, SQLite. `studio.py` wires the services, `runner.py` runs tasks, `library.py` tracks files, `exporter.py` copies finished videos, `storage.py` cleans up and moves projects, `adapters/` holds one file per external tool.
+- `app/backend/avs/`: FastAPI, SQLAlchemy, SQLite. `studio.py` wires the services, `runner.py` runs tasks, `chat.py` answers in the read-only project chat, `library.py` tracks files, `exporter.py` copies finished videos, `storage.py` cleans up and moves projects, `adapters/` holds one file per external tool.
 - `app/agent_tools/`: runs inside the sandbox, standard library only: launcher, permission hook, `studio` command.
 - `app/frontend/`: Next.js static export, Tailwind, SWR refreshed by server events (`lib/hooks.ts`). Pages use query parameters: `/project?id=1&tab=videos`.
 
@@ -37,6 +37,7 @@ npx playwright test
 - Every path from outside goes through `inside()` in `paths.py`. Windows paths go through `linux_path()` and `windows_path()`.
 - Use only Claude Code options that `claude --help` lists, and add new ones to the check in `claude_cli.py`.
 - A program that a task starts outside the sandbox (as Blender on Windows) needs an approval that shows exactly what will run.
+- The project chat must stay unable to write, run commands or start tasks. Only the user sends instructions.
 - A setting that gives tasks more freedom must ask for confirmation in `save_preferences`.
 - Schema change: edit `models.py` and add a migration in `app/backend/migrations/versions`.
 - No invented status, progress or sample data. Show what is known.

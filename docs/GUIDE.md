@@ -13,6 +13,16 @@ After a failure or cancellation, **Continue** resumes the same Claude session. *
 
 Tasks use your Claude account. In **Settings** you can choose the model and effort, and limit cost, time and the number of parallel tasks.
 
+## Chat
+
+Each project can have several chats. For every message, Claude receives the current rules, file list, videos and earlier tasks.
+
+- A chat can only read the project, and the web if **Settings** allows it. It has no tools for writing or running commands, and the kernel gives it no writable project folder.
+- It also works while a task is running. An answer may take up to 15 minutes, and you can stop it.
+- Chats use the limits of your Claude account, with the model, effort and spending limit from **Settings**. The spending limit counts for each answer.
+- A task does not see the chat. Put everything it needs into the instruction.
+- Claude Code removes old sessions after some time. The chat then continues with the latest part of its saved text.
+
 ## Configuration
 
 - **In the app:** Settings and Integrations.

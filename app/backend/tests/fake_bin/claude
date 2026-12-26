@@ -6,6 +6,7 @@ sandbox, calls the real permission hook and uses the real shell prefix. What it
 does is written in the instruction, one [[action]] after the other:
 
   [[bash COMMAND]]  [[write PATH|TEXT]]  [[sleep SECONDS]]  [[result JSON]]
+  [[say TEXT]]  [[read PATH]]  [[grep PATH]]  [[lost]] (the session to continue is gone)  [[system TEXT]] (says whether the rules contain it)
   [[error TEXT]]  [[exit CODE]]  [[once ACTION]] (only on the first attempt)
 """
 
@@ -18,7 +19,8 @@ import sys
 import time
 
 FLAGS = """--print --output-format --verbose --restricted --tools --settings --permission-mode --strict-mcp-config
---permission-prompts --json-schema --append-system-prompt[-file] --system-prompt-snapshot --resume --max-budget-usd --effort --model"""
+--permission-prompts --json-schema --append-system-prompt[-file] --system-prompt-snapshot --resume --max-budget-usd --effort --model
+--include-partial-messages"""
 args = sys.argv[1:]
 if args == ["--version"]:
     print("9.9.9 (Claude Code)")
@@ -45,7 +47,7 @@ system = pathlib.Path(value("--append-system-prompt-file")).read_text()
 prompt = sys.stdin.read()
 session = value("--resume") or f"session-{os.getpid()}"
 emit(type="system", subtype="init", session_id=session, model=value("--model") or "fake-model")
-counter = 0
+counter, answer = 0, []
 
 
 def tool(name, data):
@@ -60,6 +62,12 @@ def tool(name, data):
     denied = json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if done.stdout.strip() else None
     if denied:
         text, bad = denied, True
+    elif name in ("Read", "Grep"):
+        try:
+            path = pathlib.Path(data.get("file_path") or data["path"])
+            text, bad = path.read_text() if path.is_file() else str(os.listdir(path)), False
+        except OSError as error:
+            text, bad = str(error), True
     elif name == "Bash":
         ran = subprocess.run([os.environ["CLAUDE_CODE_SHELL_PREFIX"], data["command"]], capture_output=True, text=True)
         text, bad = (ran.stdout + ran.stderr) or "(no output)", ran.returncode != 0
@@ -90,6 +98,25 @@ for action in re.findall(r"\[\[(.*?)\]\]", request, re.S):
     elif verb == "write":
         path, _, text = rest.partition("|")
         tool("Write", {"file_path": os.path.abspath(path), "content": text})
+    elif verb == "say":
+        for piece in re.findall(r"\S+\s*", rest):
+            if "--include-partial-messages" in args:
+                emit(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}})
+        emit(type="assistant", message={"content": [{"type": "text", "text": rest}]})
+        answer.append(rest)
+    elif verb == "read":
+        tool("Read", {"file_path": os.path.abspath(rest)})
+    elif verb == "grep":
+        tool("Grep", {"pattern": "x", "path": rest})
+    elif verb == "system":
+        emit(type="assistant", message={"content": [{"type": "text", "text": "known" if rest in system else "unknown"}]})
+    elif verb == "prompt":
+        emit(type="assistant", message={"content": [{"type": "text", "text": prompt.split("[[")[0]}]})
+    elif verb == "lost":
+        if "--resume" in args:
+            print("No conversation found with session ID: " + session, file=sys.stderr)
+            emit(type="result", subtype="error_during_execution", is_error=True)
+            sys.exit(1)
     elif verb == "sleep":
         time.sleep(float(rest))
     elif verb == "result":
@@ -100,6 +127,9 @@ for action in re.findall(r"\[\[(.*?)\]\]", request, re.S):
     elif verb == "error":
         emit(type="result", subtype="success", is_error=True, result=rest)
         sys.exit(1)
-emit(type="assistant", message={"content": [{"type": "text", "text": "All done."}]})
+if "--json-schema" not in args:
+    report = None
+elif not answer:
+    emit(type="assistant", message={"content": [{"type": "text", "text": "All done."}]})
 emit(type="result", subtype="success", is_error=False, result="ok", structured_output=report, total_cost_usd=0.01, num_turns=counter,
      usage={"input_tokens": 10, "output_tokens": 5})

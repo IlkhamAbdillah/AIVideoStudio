@@ -7,6 +7,7 @@ import { Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AssetGrid } from "@/components/assets";
+import { ProjectChat } from "@/components/chat";
 import { Confirm, Empty, Loading, OpenFolder, OpenOutput, PageHeader, Panel, PathLine, Problem, Section } from "@/components/common";
 import { Instruct } from "@/components/instruct";
 import { ProjectForm } from "@/components/project-form";
@@ -21,7 +22,7 @@ import { api, query, type Asset, type FormatKind, type Location, type Project, t
 import { bytes, clock, FORMAT_NAME, TASK_TYPES, when } from "@/lib/format";
 import { refresh, reportError, useAction, useApi } from "@/lib/hooks";
 
-const TABS = [["overview", "Overview"], ["instructions", "Instructions"], ["rules", "Rules"], ["scripts", "Scripts & scenes"], ["assets", "Assets"], ["videos", "Videos"], ["tasks", "Tasks & logs"]] as const;
+const TABS = [["overview", "Overview"], ["chat", "Chat"], ["instructions", "Instructions"], ["rules", "Rules"], ["scripts", "Scripts & scenes"], ["assets", "Assets"], ["videos", "Videos"], ["tasks", "Tasks & logs"]] as const;
 
 function Workspace() {
   const search = useSearchParams();
@@ -40,12 +41,13 @@ function Workspace() {
         <OpenFolder projectId={id} label="Project folder" />
         <Button size="sm" variant="outline" onClick={() => setEditing(true)}><Pencil /> Edit</Button>
       </PageHeader>
-      <nav aria-label="Project" className="-mt-2 mb-6 flex gap-5 overflow-x-auto border-b">
+      <nav aria-label="Project" className="-mt-2 mb-6 flex flex-wrap gap-x-5 border-b">
         {TABS.map(([key, name]) => (
           <Link key={key} href={`/project?id=${id}&tab=${key}`} scroll={false} aria-current={tab === key ? "page" : undefined} className={cn("-mb-px border-b-2 border-transparent py-2.5 whitespace-nowrap text-muted-foreground hover:text-foreground", tab === key && "border-foreground text-foreground")}>{name}</Link>
         ))}
       </nav>
       {tab === "overview" && <Overview p={p} />}
+      {tab === "chat" && <ProjectChat key={id} project={p} />}
       {tab === "instructions" && <Instructions p={p} />}
       {tab === "rules" && <Rules p={p} />}
       {tab === "scripts" && <Scripts p={p} />}

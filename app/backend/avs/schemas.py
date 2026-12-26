@@ -69,6 +69,14 @@ class ReplyIn(Body):
     request_key: str | None = Field(None, max_length=80)
 
 
+class ChatIn(Body):
+    message: str = Field(min_length=1, max_length=20000)
+
+
+class NewChatIn(ChatIn):
+    project_id: int
+
+
 class RetryIn(Body):
     mode: Literal["resume", "fresh"] = "resume"
 

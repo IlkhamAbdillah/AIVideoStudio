@@ -120,6 +120,7 @@ def disks(folder: Path) -> dict:
 class Storage:
     def __init__(self, layout: Layout, db: Database, bus: EventBus, library: Library, runner: Runner, output_dir: Callable[[], Path]) -> None:
         self.layout, self.db, self.bus, self.library, self.runner, self.output_dir = layout, db, bus, library, runner, output_dir
+        self.chatting: Callable[[int], bool] = lambda project_id: False  # set by the studio
         self.jobs: dict[int, dict] = {}
         self._cancel: dict[int, threading.Event] = {}
         self._threads: dict[int, threading.Thread] = {}
@@ -148,6 +149,8 @@ class Storage:
             waiting = session.scalar(select(func.count()).select_from(Task).where(Task.project_id == project_id, Task.status.not_in(FINISHED)))
             if waiting or any(r.project_id == project_id for r in list(self.runner.running.values())):
                 raise conflict("This project has tasks that are queued or running.", "Wait for them or cancel them first.")
+            if self.chatting(project_id):
+                raise conflict("Claude is still answering in the chat of this project.", "Wait for the answer or stop it first.")
             self.library.paused.add(project_id)
         try:
             yield project

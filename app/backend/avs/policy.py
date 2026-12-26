@@ -188,6 +188,11 @@ def _installs(name: str, arguments: list[str], first: str) -> bool:
     return False
 
 
+def judge_url(url: str) -> Decision:
+    local = re.match(r"^\w+://(localhost|127\.|0\.0\.0\.0|\[|10\.|192\.168\.|169\.254\.)", url)
+    return Decision("deny", "Tasks may not open local addresses.") if local else Decision("allow")
+
+
 def judge_file(tool: str, raw: str, rules: Rules, readable: list[Path], writable: list[Path]) -> Decision:
     path = (Path(raw) if raw.startswith("/") else rules.project_dir / raw).resolve()
     if tool == "Read":
