@@ -3,7 +3,7 @@
 import { ChevronRight, Folder, Pencil, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useRef, useState } from "react";
+import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AssetGrid } from "@/components/assets";
@@ -30,6 +30,14 @@ function Workspace() {
   const tab = search.get("tab") ?? "overview";
   const { data: p, error, mutate } = useApi<Project>(id ? `/projects/${id}` : null);
   const [editing, setEditing] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
+  const shown = useRef(tab);
+  useLayoutEffect(() => {
+    if (shown.current === tab) return;
+    shown.current = tab;
+    // The menu stays in view while scrolling. A page chosen from there starts at its top, not where the last one was left.
+    if (top.current && top.current.getBoundingClientRect().top < 0) top.current.scrollIntoView();
+  }, [tab]);
   if (!id) return <Empty>No project was chosen. <Link href="/projects" className="underline">See all projects.</Link></Empty>;
   if (error) return <Problem error={error} retry={() => mutate()} />;
   if (!p || p.id !== id) return <Loading rows={5} />;
@@ -41,7 +49,8 @@ function Workspace() {
         <OpenFolder projectId={id} label="Project folder" />
         <Button size="sm" variant="outline" onClick={() => setEditing(true)}><Pencil /> Edit</Button>
       </PageHeader>
-      <nav aria-label="Project" className="-mt-2 mb-6 flex flex-wrap gap-x-5 border-b">
+      <div ref={top} className="scroll-mt-14 md:scroll-mt-0" aria-hidden />
+      <nav aria-label="Project" className="-mt-2 mb-6 flex flex-wrap gap-x-5 border-b bg-background sm:sticky sm:top-14 sm:z-20 md:top-0">
         {TABS.map(([key, name]) => (
           <Link key={key} href={`/project?id=${id}&tab=${key}`} scroll={false} aria-current={tab === key ? "page" : undefined} className={cn("-mb-px border-b-2 border-transparent py-2.5 whitespace-nowrap text-muted-foreground hover:text-foreground", tab === key && "border-foreground text-foreground")}>{name}</Link>
         ))}

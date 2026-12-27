@@ -175,6 +175,27 @@ test("the chat answers, and hands an idea to the instruction form", async ({ pag
   }
 });
 
+test("rules from the chat are saved with a button", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Ruled", ["long"]);
+  await page.goto(`/project?id=${p.id}&tab=chat`);
+  await page.getByLabel("Message").fill("[[say Two rules:\n\n```rule:CHARACTERS.md\n- Budi wears a red cap.\n```\n\n```rule-replace:VISUAL_STYLE.md\n# Visual style\n\n- Blocky toys.\n```]]");
+  await page.getByRole("button", { name: "Send" }).click();
+  const added = page.getByRole("group", { name: "Rule for Characters" });
+  await added.getByRole("button", { name: "Add to Characters" }).click();
+  await expect(added.getByText("In the project rules")).toBeVisible();
+  const replaced = page.getByRole("group", { name: "Rule for Visual style" });
+  await replaced.getByRole("button", { name: "Replace Visual style" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Replace" }).click();
+  await expect(replaced.getByText("In the project rules")).toBeVisible();
+  await page.screenshot({ path: "test-results/rules-chat.png" });
+  await page.reload();
+  await expect(added.getByText("In the project rules")).toBeVisible();
+  const { project: files } = await call<{ project: { name: string; content: string }[] }>(page, "GET", `/projects/${p.id}/rules`);
+  expect(files.find((f) => f.name === "CHARACTERS.md")!.content).toBe("# Characters\n\n- Budi wears a red cap.\n");
+  expect(files.find((f) => f.name === "VISUAL_STYLE.md")!.content).toBe("# Visual style\n\n- Blocky toys.\n");
+});
+
 test("cleaning up deletes the chosen group only", async ({ page }) => {
   await signIn(page);
   const p = await project(page, "Clean me");
@@ -208,6 +229,58 @@ test("settings ask before giving tasks more freedom", async ({ page }) => {
   await page.waitForTimeout(500);
   await page.reload();
   await expect(page.getByRole("switch", { name: /Ask before deleting/ })).not.toBeChecked();
+});
+
+test("the project menu stays in view, and another page starts at its top", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Long chat");
+  await page.goto(`/project?id=${p.id}&tab=chat`);
+  await page.getByLabel("Message").fill(`[[say ${"A long answer.\n\n".repeat(80)}The end.]]`);
+  await page.getByLabel("Message").press("Enter");
+  await expect(page.locator("p", { hasText: /^The end\.$/ })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Project" });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
+  expect((await nav.boundingBox())!.y).toBe(0);
+  await page.screenshot({ path: "test-results/menu.png" });
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect.poll(async () => (await nav.boundingBox())!.y).toBe(56); // below the header of small screens
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await nav.getByRole("link", { name: "Rules" }).click();
+  await expect(page.getByRole("heading", { name: "Project rules and scene instructions" })).toBeInViewport();
+  await nav.getByRole("link", { name: "Chat" }).click();
+  await expect(page.locator("p", { hasText: /^The end\.$/ })).toBeInViewport();
+});
+
+test("the load of the computer is shown on the queue", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/queue");
+  const graph = page.getByRole("img", { name: /^CPU in the last 5 minutes: now \d+%/ });
+  await expect(graph).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("img", { name: /^RAM in the last 5 minutes: now .+GB/ })).toBeVisible();
+  const { samples } = await call<{ samples: { gpu: number | null }[] }>(page, "GET", "/load");
+  await expect(page.getByRole("img", { name: /^GPU in the last 5 minutes: now \d+%/ })).toHaveCount(samples.at(-1)!.gpu === null ? 0 : 1);
+  await page.waitForTimeout(6000);
+  await graph.hover();
+  await expect(graph).toContainText(/\d+% \d\d:\d\d:\d\d/);
+  await page.screenshot({ path: "test-results/load.png" });
+});
+
+test("automatic approval asks first, then allows without questions", async ({ page }) => {
+  await signIn(page, FRESH);
+  await page.goto(`${FRESH}/queue`);
+  const toggle = page.getByRole("switch", { name: /Approve automatically/ });
+  await toggle.click();
+  await page.screenshot({ path: "test-results/auto.png" });
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Yes, approve automatically" }).click();
+  await expect(toggle).toBeChecked();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
 });
 
 test("every page opens without errors, on a computer and on a phone", async ({ page }) => {

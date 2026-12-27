@@ -77,11 +77,16 @@ The script runs with Blender's Python (bpy) in the background. Read `args = sys.
 project folder, args[1] the output folder, then your values. {note}Build every path with
 os.path.join from args[0] and args[1], and write only into args[1]. The user approves each new script text once, so keep one self-contained
 script and pass what changes (frame range, scene) as values; a changed script asks again. Blender starts with factory settings: set
-the engine, resolution and frame rate in the script. For Cycles on the graphics card, choose the device in the script. Render image
+the engine, resolution and frame rate in the script. Use EEVEE: it renders on the graphics card. Use Cycles only when the look needs it,
+and then choose the graphics card as its device in the script; on the processor it is slow. Render image
 sequences and encode them with FFmpeg. One run may take {LIMIT_SECONDS // 60} minutes; split longer renders into frame ranges.
+Start one Blender run at a time, never several side by side: they share one computer and may have to wait for each other. Waiting counts
+towards the limit of your Bash call, so give that call the longest timeout (3600000).
 Look at one test frame before rendering a whole scene."""
 
-    def execute(self, *, script: Path, project: Path, out: Path, blend: Path | None, values: list[str], log: Path, stopped: Callable[[], bool]) -> str:
+    def execute(
+        self, *, script: Path, project: Path, out: Path, blend: Path | None, values: list[str], log: Path, stopped: Callable[[], bool], threads: int
+    ) -> str:
         """Runs until Blender ends, the limit is reached or `stopped()`. Returns what it printed."""
         program, _ = self.find()
         if program is None:
@@ -89,7 +94,7 @@ Look at one test frame before rendering a whole scene."""
         windows = program.suffix.lower() == ".exe"
         shown = windows_path if windows else str
         command = [
-            str(program), "--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "1",
+            str(program), "--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "1", "--threads", str(threads),
             *([shown(blend)] if blend else []), "--python-expr", "import os; print('AVS_PID', os.getpid(), flush=True)",
             "--python", shown(script), "--", shown(project), shown(out), *values,
         ]  # fmt: skip
@@ -100,7 +105,7 @@ Look at one test frame before rendering a whole scene."""
         try:
             while process.poll() is None:
                 if stopped():
-                    problem = StudioError("stopped", "The task has ended.", status=409)
+                    problem = StudioError("stopped", "The task or its command has ended.", status=409)
                 elif time.monotonic() > end:
                     problem = StudioError(
                         "blender_timeout", f"Blender was stopped after {LIMIT_SECONDS // 60} minutes.", status=504, hint="Render fewer frames per run."

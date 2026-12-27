@@ -230,7 +230,7 @@ class Approval(Base):
     tool: Mapped[str] = mapped_column(String(40))
     reason: Mapped[str] = mapped_column(Text)
     detail: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)  # approved denied expired
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)  # approved auto denied expired
     created_at: Mapped[datetime] = mapped_column(default=now)
     decided_at: Mapped[datetime | None]
 

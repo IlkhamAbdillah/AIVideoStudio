@@ -46,7 +46,11 @@ def main():
         answer = ask(
             "POST",
             "/authorize",
-            {"tool": event["tool_name"], "input": event["tool_input"]},
+            {
+                "tool": event["tool_name"],
+                "input": event["tool_input"],
+                "id": event.get("tool_use_id"),
+            },
         )
         failures = 0
         while answer["decision"] == "pending":

@@ -127,6 +127,23 @@ def save(session: Session, layout: Layout, project: Project | None, name: str, c
     record(session, "rule", f"{name} saved as version {version.number}.", project_id=rule_set.project_id)
 
 
+def add(session: Session, layout: Layout, project: Project, name: str, text: str, note="") -> None:
+    """Puts `text` at the end of a rule file. Nothing changes if the file already contains it."""
+    text = text.replace("\r\n", "\n").strip()
+    if not text:
+        raise invalid("There is no text to add.")
+    ensure(session, layout, project)
+    rule_set = _find(session, project, name)
+    if rule_set is None:
+        raise not_found("That rule file")
+    content = rule_set.versions[-1].content
+    if text in content:
+        return
+    if content == PROJECT_TEMPLATES[name]:
+        content = content.split("\n", 1)[0]  # only the title; the rest told the user what to write here
+    save(session, layout, project, name, f"{content.rstrip()}\n\n{text}\n".lstrip(), None, note)
+
+
 def problems(content: str, template: str) -> tuple[str, str]:
     """A factual status for one rule file. Whether Claude followed it is reported per task."""
     if not content.strip():

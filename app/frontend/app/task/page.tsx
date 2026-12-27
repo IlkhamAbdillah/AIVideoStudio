@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { AssetDialog } from "@/components/assets";
 import { Confirm, Empty, Facts, Field, Loading, Notice, PageHeader, Panel, Problem, Section } from "@/components/common";
+import { ComputerLoad } from "@/components/load";
 import { Status } from "@/components/status";
 import { Elapsed } from "@/components/tasks";
 import { Button } from "@/components/ui/button";
@@ -58,6 +59,7 @@ function View({ t }: { t: TaskDetail }) {
           </ul>
         </Section>
       )}
+      {t.active && t.status !== "queued" && <ComputerLoad />}
       <Files t={t} />
       <Log t={t} />
       <Attempts t={t} />
@@ -245,7 +247,7 @@ function Attempts({ t }: { t: TaskDetail }) {
             ]} />
           </Panel>
         ))}
-        {t.approvals.length > 0 && <Panel className="p-4"><h3 className="mb-2 font-medium">Permissions</h3><ul className="space-y-1.5">{t.approvals.map((a) => <li key={a.id}><span className="capitalize">{a.status}</span>: <code className="font-mono text-xs">{a.detail}</code></li>)}</ul></Panel>}
+        {t.approvals.length > 0 && <Panel className="p-4"><h3 className="mb-2 font-medium">Permissions</h3><ul className="space-y-1.5">{t.approvals.map((a) => <li key={a.id}><span className="first-letter:uppercase inline-block">{a.status === "auto" ? "Approved automatically" : a.status}</span>: <code className="font-mono text-xs">{a.detail}</code></li>)}</ul></Panel>}
       </div>
     </details>
   );

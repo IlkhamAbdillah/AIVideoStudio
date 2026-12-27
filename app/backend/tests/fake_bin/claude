@@ -57,7 +57,7 @@ def tool(name, data):
     identifier = f"tool-{counter}"
     emit(type="assistant", message={"content": [{"type": "tool_use", "id": identifier, "name": name, "input": data}]})
     hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]
-    done = subprocess.run([hook["command"], *hook["args"]], input=json.dumps({"tool_name": name, "tool_input": data}),
+    done = subprocess.run([hook["command"], *hook["args"]], input=json.dumps({"tool_name": name, "tool_input": data, "tool_use_id": identifier}),
                           capture_output=True, text=True)
     denied = json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if done.stdout.strip() else None
     if denied:

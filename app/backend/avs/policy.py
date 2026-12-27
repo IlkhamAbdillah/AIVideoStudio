@@ -130,6 +130,10 @@ def _in_scratch(rules: Rules, words: list[str]) -> bool:
 
 
 def judge_command(text: str, rules: Rules) -> Decision:
+    if re.search(r"GALLIUM_DRIVER\W{0,3}d3d12", text):
+        return Decision(
+            "deny", "Linux programs may not use the graphics card this way under WSL. It can crash the whole computer. Use Blender, or the processor."
+        )
     try:
         commands = commands_in(text)
     except (ValueError, RecursionError):

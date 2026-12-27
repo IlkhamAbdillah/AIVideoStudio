@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 
@@ -25,7 +26,7 @@ from .adapters.blender import Blender
 from .errors import StudioError, conflict, invalid
 from .models import Approval, Project, ProjectFormat, VideoOutput, now
 from .paths import FORMAT_DIRS, existing_file, inside, scan, slugify
-from .runner import Running
+from .runner import Running, Wait, cpus_for
 from .schemas import BlenderIn, FileRef, ImageIn, NextVersion, SoundCopy, SoundQuery, ToolCall, VoiceIn
 from .studio import Studio
 
@@ -65,7 +66,9 @@ def authorize(call: ToolCall, run: Run, request: Request) -> dict:
             record(session, "security", f"Refused {call.tool} for task {run.task_id}: {detail[:300]}", level="warning",
                    project_id=run.project_id, task_id=run.task_id, reason=decision.reason)  # fmt: skip
         return {"decision": "deny", "reason": decision.reason}
-    return {"decision": "pending", "approval_id": ask(studio, run, call.tool, decision.reason, detail)}
+    # The result of the tool, which Claude Code reports with the same id, tells when the command has ended.
+    key = studio.runner.command_key(run, call.id) if call.id else ""
+    return approval_state(ask(studio, run, call.tool, detail, Wait(key, "command", decision.reason)), run, request)
 
 
 @router.post("/chat/authorize")
@@ -79,42 +82,58 @@ def authorize_chat(call: ToolCall, request: Request) -> dict:
     return {"decision": decision.action, "reason": decision.reason}
 
 
-def ask(studio: Studio, run: Running, tool: str, reason: str, detail: str) -> int:
+def ask(studio: Studio, run: Running, tool: str, detail: str, wait: Wait) -> int:
     with studio.db.write() as session:
-        approval = Approval(task_id=run.task_id, tool=tool, reason=reason, detail=detail[:MAX_DETAIL])
+        approval = Approval(task_id=run.task_id, tool=tool, reason=wait.reason, detail=detail[:MAX_DETAIL])
         session.add(approval)
         session.flush()
         record(session, "security", f"Task {run.task_id} asks for permission: {detail[:300]}", level="warning",
-               project_id=run.project_id, task_id=run.task_id, reason=reason)  # fmt: skip
-    studio.runner.approval_started(run, approval.id, reason)
+               project_id=run.project_id, task_id=run.task_id, reason=wait.reason)  # fmt: skip
+    studio.runner.approval_started(run, approval.id, wait)
     return approval.id
 
 
 def answer(studio: Studio, run: Running, approval_id: int) -> str:
-    """pending | approved | denied | expired"""
+    """pending | approved | auto | denied | expired. With automatic approval, asking takes the turn as soon as it is free."""
+    auto, turns, wait = studio.preferences().auto_approve, studio.runner.turns, run.waits.get(approval_id)
     with studio.db.write() as session:
         approval = session.get(Approval, approval_id)
         if approval is None or approval.task_id != run.task_id:
             raise StudioError("not_found", "Unknown request.", status=404)
-        waited = (now() - approval.created_at).total_seconds() / 60
-        if approval.status == "pending" and waited > studio.preferences().approval_timeout_minutes:
-            approval.status, approval.decided_at = "expired", now()
+        if approval.status == "pending" and wait:
+            if auto and wait.kind == "blender":
+                wait.since = now()  # only a command has a limit here: the hook that waits for it is ended by Claude Code
+            if auto and turns.take(wait.key or f"approval:{approval_id}", wait.kind, run.task_id):
+                approval.status, approval.decided_at = "auto", now()
+                record(session, "security", f"Approved automatically for task {run.task_id}: {approval.detail[:300]}",
+                       project_id=run.project_id, task_id=run.task_id, reason=approval.reason)  # fmt: skip
+            elif (now() - wait.since).total_seconds() / 60 > studio.preferences().approval_timeout_minutes:
+                approval.status, approval.decided_at = "expired", now()
         status = approval.status
-    if status != "pending" and run.pending_approval == approval_id:
-        studio.runner.approval_ended(run, status)
+    if status == "pending":
+        studio.runner.show_status(run)  # automatic approval may have been switched meanwhile
+        return status
+    if wait and status == "approved" and wait.key:
+        turns.hold(wait.key, wait.kind, run.task_id)
+    elif wait and (status in ("denied", "expired") or not wait.key):
+        turns.release(wait.key or f"approval:{approval_id}")  # without an id nobody would notice the end
+    studio.runner.approval_ended(run, approval_id, status)
     return status
 
 
-def refusal(status: str) -> str:
-    return "The user did not allow this. Do not try another way to do the same." if status == "denied" else "Nobody answered in time."
+def refusal(studio: Studio, status: str) -> str:
+    if status == "denied":
+        return "The user did not allow this. Do not try another way to do the same."
+    return "Other programs took too long to finish. Try it again." if studio.preferences().auto_approve else "Nobody answered in time."
 
 
 @router.get("/approvals/{approval_id}")
 def approval_state(approval_id: int, run: Run, request: Request) -> dict:
-    status = answer(request.app.state.studio, run, approval_id)
+    studio = request.app.state.studio
+    status = answer(studio, run, approval_id)
     if status == "pending":
         return {"decision": "pending", "approval_id": approval_id}
-    return {"decision": "allow"} if status == "approved" else {"decision": "deny", "reason": refusal(status)}
+    return {"decision": "allow"} if status in ("approved", "auto") else {"decision": "deny", "reason": refusal(studio, status)}
 
 
 @router.get("/capabilities")
@@ -236,6 +255,14 @@ def image_generate(body: ImageIn, run: Run, request: Request) -> dict:
     return produce(run, body.out, {".png", ".jpg", ".webp"}, lambda target: provider.generate(request=body.request, target=target))
 
 
+def _gone(request: Request) -> bool:
+    """Whether the command that asked has ended, for example at its own time limit. Then nobody needs the answer."""
+    try:
+        return anyio.from_thread.run(request.is_disconnected)
+    except RuntimeError:  # the server is closing
+        return True
+
+
 @router.post("/blender")
 def blender(body: BlenderIn, run: Run, request: Request) -> dict:
     """Runs a script in a Blender outside the sandbox, after the user has approved exactly this script."""
@@ -258,24 +285,63 @@ def blender(body: BlenderIn, run: Run, request: Request) -> dict:
     if len(heading) + len(text) > MAX_DETAIL:
         raise invalid("The script is too long for the user to review.", f"Keep it below {MAX_DETAIL - 1000} characters, and put data in a JSON file.")
     digest = hashlib.sha256(content).hexdigest()
+    ended = lambda: not studio.runner.is_live(run) or _gone(request)  # noqa: E731
+    key = f"blender:{os.urandom(8).hex()}"
+    try:
+        _wait_for_blender(studio, run, digest, heading + text, key, ended)
+        return _run_blender(studio, run, tool, body, digest, content, blend, ended)
+    finally:
+        studio.runner.turns.release(key)
+
+
+def _wait_for_blender(studio: Studio, run: Running, digest: str, shown: str, key: str, ended: Callable[[], bool]) -> None:
+    """Returns when this script is approved and, with automatic approval, when it is its turn."""
+    wait = Wait(key, "blender", "This script runs in Blender outside the project isolation, with access to all your files.")
     if studio.preferences().confirm_blender and digest not in run.approved_scripts:
-        number = ask(studio, run, "Blender", "This script runs in Blender outside the project isolation, with access to all your files.", heading + text)
+        number = ask(studio, run, "Blender", shown, wait)
         while (status := answer(studio, run, number)) == "pending":
-            if not studio.runner.is_live(run):
-                raise conflict("The task has ended.")
+            if ended():
+                _withdraw(studio, run, number)
+                raise conflict("The task or its command has ended.")
             time.sleep(0.5)
-        if status != "approved":
-            raise StudioError("not_allowed", refusal(status), status=403)
+        if status not in ("approved", "auto"):
+            raise StudioError("not_allowed", refusal(studio, status), status=403)
         run.approved_scripts.add(digest)
+        return
+    try:
+        while studio.preferences().auto_approve and not studio.runner.turns.take(key, "blender", run.task_id):
+            run.waits[key] = wait
+            studio.runner.show_status(run)
+            if ended():
+                raise conflict("The task or its command has ended.")
+            time.sleep(0.5)
+        studio.runner.turns.hold(key, "blender", run.task_id)
+    finally:
+        if run.waits.pop(key, None):
+            studio.runner.show_status(run)
+
+
+def _withdraw(studio: Studio, run: Running, number: int) -> None:
+    """The question disappears together with the command that asked it."""
+    with studio.db.write() as session:
+        approval = session.get(Approval, number)
+        if approval.status == "pending":
+            approval.status, approval.decided_at = "expired", now()
+    studio.runner.approval_ended(run, number, "expired")
+
+
+def _run_blender(studio: Studio, run: Running, tool: Blender, body: BlenderIn, digest: str, content: bytes, blend: Path | None,
+                 ended: Callable[[], bool]) -> dict:  # fmt: skip
     # Blender gets a copy the task cannot change, so what runs is what was approved.
     script = run.sandbox.control / f"blender-{digest[:16]}.py"
     script.write_bytes(content)
+    out = _writable(run, body.out)
     out.mkdir(parents=True, exist_ok=True)
     out = _writable(run, body.out)
     before = scan(out)
     log = run.sandbox.control / f"blender-{os.urandom(6).hex()}.log"
-    printed = tool.execute(script=script, project=run.project_dir, out=out, blend=blend, values=body.values, log=log,
-                           stopped=lambda: not studio.runner.is_live(run))  # fmt: skip
+    printed = tool.execute(script=script, project=run.project_dir, out=out, blend=blend, values=body.values, log=log, stopped=ended,
+                           threads=len(cpus_for(studio.preferences().cpu_percent)))  # fmt: skip
     files = sorted(name for name, facts in scan(out).items() if before.get(name) != facts)
     if not files:
         raise StudioError("no_output", "Blender ended without writing a file to the output folder.", status=502, details=printed[-4000:])

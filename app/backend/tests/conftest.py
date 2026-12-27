@@ -45,6 +45,7 @@ class App:
         self.env = Env(_env_file=None, data_root=self.root, port=port, claude_bin=str(self.options.get("claude", FAKE)),
                        **{k: v for k, v in self.options.items() if k != "claude"})  # fmt: skip
         self.studio = Studio(self.env)
+        self.studio.load.windows = False  # no PowerShell for every test
         self.server = uvicorn.Server(uvicorn.Config(create_app(self.env, self.studio), port=port, log_level="warning", timeout_graceful_shutdown=1))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()

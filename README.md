@@ -49,10 +49,13 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 ## Main features
 
 - **From instruction to finished video**, in long-form (16:9), short-form (9:16) or both. Each format is composed separately, not cropped from the other.
-- **Project chat** for ideas, scripts and feedback. Claude knows the project but can only read there. Videos are made only from instructions.
+- **Project chat** for ideas, scripts and feedback. Claude knows the project but can only read there. Rules it suggests are saved with one button. Videos are made only from instructions.
 - **Three levels of rules:** global rules, project rules and scene instructions. If a request conflicts with a rule, the task stops and asks you.
 - **Revisions by description** of a script, scene, visual, the audio or the whole video. Earlier versions stay available.
 - **Production queue** with a live log, cancel, retry and continue. Tasks of different projects can run at the same time.
+- **Automatic approval, if you want it:** programs that need permission then start by themselves, one at a time, so that the computer stays usable.
+- **A limit for the processor:** tasks use at most half of the CPU cores, or the share you choose.
+- **CPU, GPU and RAM graphs** while a task runs, as in Task Manager.
 - **Asset library** with previews, search and file history.
 - **Checked results:** the size, frame rate and codec of a finished video are checked before a task counts as completed.
 - **Isolated tasks:** the Linux kernel stops a task from reading other projects or writing outside its own.
@@ -159,7 +162,7 @@ You can also add pictures and documents under **Assets > references**.
 
 ### 4. Think it through in the chat (optional)
 
-Open **Chat** in the project to look for ideas or to discuss the script. Claude can read the project, but cannot change files or start work there. If it suggests an instruction, **Use as instruction** puts the text into the form on **Instructions**, where you can edit and send it.
+Open **Chat** in the project to look for ideas or to discuss the script. Claude can read the project, but cannot change files or start work there. If it suggests an instruction, **Use as instruction** puts the text into the form on **Instructions**, where you can edit and send it. If it suggests a rule, **Add to** saves it in the project's rules.
 
 ### 5. Give an instruction
 
@@ -172,7 +175,7 @@ Record the narration first and time the animation to it.
 Use Remotion for 2D animation, and add subtitles.
 ```
 
-Select **Send to Claude**. The task page shows the live log. Claude may ask for permission, for example to install Remotion, or for a decision. Tasks use the limits of your Claude account.
+Select **Send to Claude**. The task page shows the live log. Claude may ask for permission, for example to install Remotion, or for a decision. To allow everything without being asked, turn on **Approve automatically** under **Production queue**. Tasks use the limits of your Claude account.
 
 ### 6. Watch and revise
 

@@ -24,6 +24,7 @@ from .errors import StudioError, conflict, invalid, not_found
 from .events import EventBus
 from .exporter import Exporter, check_output_dir
 from .library import Library
+from .load import LoadMonitor
 from .models import Approval, AppSetting, Asset, AssetVersion, Project, ProjectFormat, Revision, Task, VideoOutput, now
 from .paths import WORKSPACE, existing_file, inside, linux_path, slugify
 from .runner import FINISHED, Runner, write_project_files
@@ -55,6 +56,7 @@ class Studio:
         self.storage = Storage(self.layout, self.db, self.bus, self.library, self.runner, self.output_dir)
         self.chats = Chats(self.runner, self.storage.require_workspace)
         self.storage.chatting = self.chats.busy
+        self.load = LoadMonitor(lambda: bool(self.runner.running))
         self.watcher = Watcher(self.library, env.force_polling)
         self._backup_stop = threading.Event()
 
@@ -75,6 +77,7 @@ class Studio:
         self.runner.start()
         self.watcher.start()
         self.exporter.start()
+        self.load.start()
         threading.Thread(target=self._daily_backup, name="backup", daemon=True).start()
 
     def stop(self) -> None:
@@ -85,6 +88,7 @@ class Studio:
         self.storage.stop()
         self.watcher.stop()
         self.exporter.stop()
+        self.load.stop()
         self.db.dispose()
         self._single.close()
 
@@ -126,6 +130,7 @@ class Studio:
             new.output_dir = "" if folder == self.default_output_dir().resolve() else str(folder)
         added = set(new.extra_readonly_paths) - set(old.extra_readonly_paths)
         weaker = [n for n in ("confirm_deletes", "confirm_installs", "confirm_blender") if getattr(old, n) and not getattr(new, n)]
+        weaker += ["auto_approve"] if new.auto_approve and not old.auto_approve else []
         if (added or weaker) and not confirm:
             raise conflict("This change gives tasks more freedom and needs your confirmation.", code="confirmation_required")
         with self.db.write() as session:
@@ -136,6 +141,8 @@ class Studio:
         self._preferences = new
         self.runner.wake()
         self.exporter.wake()
+        if new.auto_approve != old.auto_approve:
+            self.bus.publish("approvals")
         return new
 
     # ---- projects ----

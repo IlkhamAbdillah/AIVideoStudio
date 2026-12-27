@@ -1,15 +1,16 @@
 "use client";
 
-import { ArrowUp, ListChecks, Plus, Square, Trash2 } from "lucide-react";
+import { ArrowUp, Check, ListChecks, Plus, Square, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Confirm, CopyButton, Loading, Notice, Problem } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { api, type Chat, type ChatHead, type ChatMessage, type Project } from "@/lib/api";
+import { api, type Chat, type ChatHead, type ChatMessage, type Project, type Rule } from "@/lib/api";
 import { drafts } from "@/lib/draft";
 import { when } from "@/lib/format";
 import { refresh, useAction, useApi } from "@/lib/hooks";
@@ -121,7 +122,7 @@ function Message({ message: m, project }: { message: ChatMessage; project: Proje
   return (
     <div className="min-w-0 space-y-3">
       <span className="sr-only">Claude: </span>
-      {m.text && <Rich text={m.text} project={project} finished={m.status !== "running"} />}
+      {m.text && <Rich text={m.text} project={project} finished={m.status !== "running"} written={m.created_at} />}
       {m.status === "running" && <p className="flex items-center gap-2 text-xs text-live"><span className="live-dot size-1.5 rounded-full bg-live" aria-hidden /> {m.activity ?? "Thinking"}</p>}
       {m.status === "cancelled" && <p className="text-xs text-muted-foreground">Stopped.</p>}
       {m.status === "failed" && <Notice tone="destructive" title={m.error}>{m.error_hint}</Notice>}
@@ -129,20 +130,32 @@ function Message({ message: m, project }: { message: ChatMessage; project: Proje
   );
 }
 
-function Rich({ text, project, finished }: { text: string; project: Project; finished: boolean }) {
-  const components: Components = {
-    a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" className="underline underline-offset-3">{children}</a>,
-    img: ({ alt }) => <span>{alt}</span>, // nothing is loaded from other places
-    table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
-    pre: ({ children, node }) => {
-      const code = node?.children[0];
-      const content = code?.type === "element" ? code.children.map((c) => (c.type === "text" ? c.value : "")).join("").trimEnd() : "";
-      const names = code?.type === "element" ? code.properties.className : undefined;
-      if (Array.isArray(names) && names.includes("language-instruction")) return <Instruction text={content} project={project} finished={finished} />;
-      return <pre>{children}</pre>;
-    },
-  };
-  return <div className="prose-chat"><Markdown remarkPlugins={[remarkGfm]} components={components}>{text}</Markdown></div>;
+type Around = { project: Project; finished: boolean; written: string };
+const Answer = createContext<Around | null>(null);
+
+// Always the same object: with a new one, React would build the blocks again and close a dialog that is open in them.
+const COMPONENTS: Components = {
+  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" className="underline underline-offset-3">{children}</a>,
+  img: ({ alt }) => <span>{alt}</span>, // nothing is loaded from other places
+  table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
+  pre: ({ children, node }) => {
+    const code = node?.children[0];
+    const content = code?.type === "element" ? code.children.map((c) => (c.type === "text" ? c.value : "")).join("").trimEnd() : "";
+    const names = code?.type === "element" ? code.properties.className : undefined;
+    return <Block language={Array.isArray(names) ? String(names[0]).replace(/^language-/, "") : ""} text={content}>{children}</Block>;
+  },
+};
+
+function Block({ language, text, children }: { language: string; text: string; children: React.ReactNode }) {
+  const around = useContext(Answer)!;
+  if (language === "instruction") return <Instruction text={text} project={around.project} finished={around.finished} />;
+  const rule = /^rule(-replace)?:(.+)$/.exec(language);
+  if (rule) return <RuleText text={text} name={rule[2]} replace={!!rule[1]} {...around} />;
+  return <pre>{children}</pre>;
+}
+
+function Rich({ text, ...around }: Around & { text: string }) {
+  return <div className="prose-chat"><Answer value={around}><Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>{text}</Markdown></Answer></div>;
 }
 
 function Instruction({ text, project, finished }: { text: string; project: Project; finished: boolean }) {
@@ -156,6 +169,42 @@ function Instruction({ text, project, finished }: { text: string; project: Proje
           <CopyButton text={text} label="Copy" />
           <span className="text-xs text-muted-foreground">You can edit it before you send it.</span>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** A rule that Claude suggests. The button saves it in the project; whether it is in use is read from the rule file itself. */
+function RuleText({ text, name, replace, project, finished, written }: { text: string; name: string; replace: boolean } & Around) {
+  const { data } = useApi<{ project: Rule[] }>(`/projects/${project.id}/rules`);
+  const [asking, setAsking] = useState(false);
+  const { busy, run } = useAction();
+  const rule = data?.project.find((r) => r.name === name);
+  const wanted = text.trim();
+  const inUse = !!rule && !!wanted && (replace ? rule.content.trim() === wanted : rule.content.includes(wanted));
+  const save = () => run("apply", async () => {
+    const note = "From the chat";
+    if (replace) await api(`/projects/${project.id}/rules`, { method: "PUT", body: { name, content: `${wanted}\n`, base_version: rule!.version, note } });
+    else await api(`/projects/${project.id}/rules/add`, { body: { name, text: wanted, note } });
+    await refresh("/projects", "/rules");
+  }, `Saved in ${rule?.title}`);
+  return (
+    <div role="group" aria-label={`Rule for ${rule?.title ?? name}`} className="my-4 rounded-lg border bg-card">
+      <p className="border-b px-4 py-2 text-xs text-muted-foreground">{rule?.title ?? name}{replace ? ", whole new text" : ", added at the end"}</p>
+      <p className="px-4 py-3 whitespace-pre-wrap">{text}</p>
+      {finished && (
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2.5">
+          {inUse ? <span className="flex items-center gap-1.5 text-success"><Check className="size-4" aria-hidden /> In the project rules</span>
+            : rule && <Button size="sm" disabled={!!busy || project.stored || !wanted} onClick={() => (replace ? setAsking(true) : void save())}><ListChecks /> {replace ? "Replace" : "Add to"} {rule.title}</Button>}
+          <CopyButton text={text} label="Copy" />
+          {rule ? <Link href={`/project?id=${project.id}&tab=rules`} className="text-xs text-muted-foreground underline underline-offset-3 hover:text-foreground">Open rules</Link>
+            : data && <span className="text-xs text-muted-foreground">This is not a rule file of the project. Copy the text to the place where it belongs.</span>}
+        </div>
+      )}
+      {rule && (
+        <Confirm open={asking} onClose={() => setAsking(false)} title={`Replace ${rule.title}?`} action="Replace" onConfirm={() => void save()}>
+          {new Date(rule.updated_at) > new Date(written) && "The file has changed since Claude wrote this text, and those changes would be lost from it. "}The text above becomes the whole file. The current text stays available as version {rule.version} under Rules.
+        </Confirm>
       )}
     </div>
   );

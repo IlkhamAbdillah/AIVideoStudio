@@ -69,9 +69,13 @@ export type Activity = {
 };
 export type UsageLimits = { at: string; status?: string; unifiedWindows?: Record<string, { utilization: number; resetsAt: number }> };
 export type Preferences = {
-  max_concurrent_tasks: number; task_timeout_minutes: number; idle_timeout_minutes: number; approval_timeout_minutes: number; auto_retry_transient: number;
-  resume_interrupted: boolean; model: string; effort: string; max_budget_usd: number; allow_web: boolean; confirm_deletes: boolean; confirm_installs: boolean; confirm_blender: boolean; output_dir: string;
+  max_concurrent_tasks: number; cpu_percent: number; task_timeout_minutes: number; idle_timeout_minutes: number; approval_timeout_minutes: number; auto_retry_transient: number;
+  resume_interrupted: boolean; model: string; effort: string; max_budget_usd: number; allow_web: boolean; confirm_deletes: boolean; confirm_installs: boolean; confirm_blender: boolean; auto_approve: boolean; output_dir: string;
   version_copy_limit_mb: number; reconcile_seconds: number; extra_readonly_paths: string[];
+};
+export type Load = {
+  source: "windows" | "linux" | null; partial: boolean; interval: number; window: number; now: number; memory_total: number;
+  samples: { at: number; cpu: number; memory: number; gpu?: number | null }[];
 };
 export type Settings = {
   values: Preferences; folders: Record<string, Location>; output: Location & { default: boolean; problem: string | null }; server: { address: string; login_required: boolean; version: string; remote_access: boolean };

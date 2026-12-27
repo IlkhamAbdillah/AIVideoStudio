@@ -89,6 +89,12 @@ class RuleIn(Body):
     note: str = Field("", max_length=300)
 
 
+class RuleAddIn(Body):
+    name: str = Field(max_length=100)
+    text: str = Field(min_length=1, max_length=70000)
+    note: str = Field("", max_length=300)
+
+
 class DecisionIn(Body):
     decision: Literal["approve", "deny"]
 
@@ -122,6 +128,7 @@ class ToolCall(Body):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=False)
     tool: str
     input: dict
+    id: str | None = None
 
 
 class NextVersion(Body):

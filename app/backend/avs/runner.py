@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select, update
@@ -49,11 +49,22 @@ from .paths import FORMAT_DIRS, scan, write_atomic
 from .policy import Rules
 from .sandbox import TaskSandbox, writable_dirs
 from .security import redact
+from .turns import Turns
 
 log = logging.getLogger("avs.runner")
 ACTIVE = ("preparing", "running", "waiting_tool", "waiting_approval", "producing", "rendering", "validating")
 FINISHED = ("completed", "needs_input", "failed", "cancelled")
 KILL_AFTER = 10
+
+
+@dataclass
+class Wait:
+    """A program that has not started yet, because the user or another program comes first."""
+
+    key: str  # its place in Turns
+    kind: str
+    reason: str
+    since: datetime = field(default_factory=now)
 
 
 @dataclass
@@ -74,7 +85,8 @@ class Running:
     cancel: threading.Event = field(default_factory=threading.Event)
     shutdown: bool = False
     status: tuple[str, str] = ("preparing", "")
-    pending_approval: int | None = None
+    shown: tuple[str, str] = ("preparing", "")  # differs from `status` while something waits
+    waits: dict[int | str, Wait] = field(default_factory=dict)  # by approval, or by key if nobody has to be asked
     last_output: float = field(default_factory=time.monotonic)
     log_file: Path | None = None
     log_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -94,6 +106,12 @@ class Failure(Exception):
 def locks_for(target: str, scope: str) -> frozenset[str]:
     """Whole-project tasks take everything; a single-format task only takes its own format folder."""
     return frozenset({target}) if scope == "format" and target != "both" else frozenset({"shared", "long", "short"})
+
+
+def cpus_for(percent: int) -> list[int]:
+    """The processor cores that tasks may use. All tasks get the same ones, so together they stay within the limit."""
+    cores = sorted(os.sched_getaffinity(0))
+    return cores[: max(1, len(cores) * percent // 100)]
 
 
 def process_started(pid: int) -> str | None:
@@ -118,6 +136,7 @@ class Runner:
         self._scheduler: threading.Thread | None = None
         self._threads: dict[int, threading.Thread] = {}
         self.usage_limits: dict | None = None
+        self.turns = Turns()
         # Task ids repeat between installations, so the process marker also names this data folder.
         self._installation = hashlib.sha256(str(layout.root.resolve()).encode()).hexdigest()[:12]
         library.owner_of = self.owner_of
@@ -304,6 +323,7 @@ class Runner:
         except Exception:
             log.exception("could not record the failure of task %s", run.task_id)
         finally:
+            self.turns.release_task(run.task_id)
             with self._lock:
                 self.running.pop(run.task_id, None)
                 self._threads.pop(run.task_id, None)
@@ -351,7 +371,8 @@ class Runner:
                            preferences.allow_web)  # fmt: skip
         names = [str(w.relative_to(run.project_dir)) for w in run.writable]
         system = run.sandbox.control / "system_prompt.md"
-        system.write_text(context.system_prompt(current_rules, tools, names), "utf-8")
+        cpus = cpus_for(preferences.cpu_percent)
+        system.write_text(context.system_prompt(current_rules, tools, names, len(cpus)), "utf-8")
         (run.sandbox.control / "prompt.md").write_text(prompt, "utf-8")
         environment = run.sandbox.prepare(
             info.path,
@@ -378,6 +399,10 @@ class Runner:
             run.sandbox.wrap(command), cwd=run.project_dir, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=(folder / "stderr.txt").open("wb"), start_new_session=True,
         )  # fmt: skip
+        try:
+            os.sched_setaffinity(process.pid, cpus)  # everything it starts inherits this
+        except OSError as error:  # it ended at once; what follows reports that
+            log.warning("could not limit the processor use of task %s: %s", run.task_id, error)
         run.process = process
         with self.db.write() as session:
             execution = TaskExecution(
@@ -471,9 +496,10 @@ class Runner:
                     return final, Failure("interrupted", "AI Video Studio was closed while this task was running.",
                                           "Use Continue to pick up where it stopped.")  # fmt: skip
                 return final, Failure("cancelled", "Cancelled.")
-            if run.pending_approval:
+            if run.waits:
                 run.last_output = moment
-                deadline += 0.5  # waiting for the user does not count as working time
+                if not (self.preferences().auto_approve and self.turns.active(run.task_id)):
+                    deadline += 0.5  # waiting for the user or for another task does not count as working time
             if moment > deadline:
                 return final, Failure("timeout", f"The task was stopped after {preferences.task_timeout_minutes} minutes.",
                                       "Use Continue, or raise the time limit in Settings.")  # fmt: skip
@@ -522,6 +548,7 @@ class Runner:
             for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_result":
                     run.open_tools.discard(block.get("tool_use_id"))
+                    self.turns.release(self.command_key(run, block.get("tool_use_id")))
                     text = result_text(block.get("content"))
                     if text and text != "Structured output provided successfully":
                         self._log(run, "error" if block.get("is_error") else "result", text)
@@ -734,29 +761,42 @@ class Runner:
 
     def _set_status(self, run: Running, status: str, detail: str) -> None:
         detail = redact(detail)
-        if run.pending_approval and status != "waiting_approval":
-            run.status = (status, detail)  # shown again after the user has answered
-            return
-        if (status, detail) == run.status:
-            return
         run.status = (status, detail)
-        self._store_status(run, status, detail)
+        self.show_status(run)
+
+    def show_status(self, run: Running) -> None:
+        """What the user sees: the work, unless it stands still because something waits."""
+        status = run.status
+        if waits := list(run.waits.values()):
+            if not self.preferences().auto_approve:
+                status = ("waiting_approval", waits[-1].reason)
+            elif not self.turns.active(run.task_id):
+                status = ("waiting_tool", "Waiting for another program to finish")
+        if status != run.shown:
+            run.shown = status
+            self._store_status(run, *status)
 
     def _store_status(self, run: Running, status: str, detail: str) -> None:
         with self.db.write() as session:
             session.execute(update(Task).where(Task.id == run.task_id).values(status=status, status_detail=detail))
         self._announce(run.task_id)
 
-    def approval_started(self, run: Running, approval_id: int, reason: str) -> None:
-        run.pending_approval = approval_id
-        self._store_status(run, "waiting_approval", reason)
-        self._log(run, "warning", f"Waiting for your approval: {reason}")
+    @staticmethod
+    def command_key(run: Running, tool_use_id: str | None) -> str:
+        return f"command:{run.task_id}:{tool_use_id}"
+
+    def approval_started(self, run: Running, approval_id: int, wait: Wait) -> None:
+        run.waits[approval_id] = wait
+        if not self.preferences().auto_approve:
+            self.show_status(run)
+            self._log(run, "warning", f"Waiting for your approval: {wait.reason}")
         self.bus.publish("approvals")
 
-    def approval_ended(self, run: Running, decision: str) -> None:
-        run.pending_approval = None
-        self._store_status(run, *run.status)
-        self._log(run, "phase", f"Approval {decision}")
+    def approval_ended(self, run: Running, approval_id: int, status: str) -> None:
+        if run.waits.pop(approval_id, None) is None:
+            return
+        self.show_status(run)
+        self._log(run, "phase", "Approved automatically" if status == "auto" else f"Approval {status}")
         self.bus.publish("approvals")
 
     def _log(self, run: Running, kind: str, text: str, **extra) -> None:

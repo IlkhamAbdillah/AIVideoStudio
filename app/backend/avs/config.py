@@ -100,6 +100,7 @@ class Preferences(BaseModel):
     """Changeable in Settings while the app runs."""
 
     max_concurrent_tasks: int = Field(2, ge=1, le=8)
+    cpu_percent: int = Field(50, ge=10, le=100)  # the part of the processor that tasks may use, all together
     task_timeout_minutes: int = Field(180, ge=1, le=1440)
     idle_timeout_minutes: int = Field(75, ge=1, le=720)
     approval_timeout_minutes: int = Field(60, ge=1, le=720)
@@ -112,6 +113,7 @@ class Preferences(BaseModel):
     confirm_deletes: bool = True
     confirm_installs: bool = True
     confirm_blender: bool = True
+    auto_approve: bool = False  # answers the questions above by itself, one program at a time
     output_dir: str = Field("", max_length=1000)  # empty = AVS_OUTPUT_DIR
     version_copy_limit_mb: int = Field(10, ge=0, le=500)
     reconcile_seconds: int = Field(60, ge=5, le=3600)

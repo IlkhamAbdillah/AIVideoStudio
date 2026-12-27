@@ -203,3 +203,23 @@ def test_real_claude_chat(make_app, monkeypatch):
     second = answer(app, chat, 80)
     print(second["text"])
     assert "Bimo" in second["text"] and "```instruction" in second["text"]
+
+
+def test_a_rule_from_the_chat_is_added_once(app):
+    project = app.project()
+    base = f"/projects/{project['id']}/rules"
+
+    def rule(name):
+        return next(r for r in app.get(base)["project"] if r["name"] == name)
+
+    app.post(f"{base}/add", {"name": "CHARACTERS.md", "text": "- Budi wears a red cap.\n", "note": "From the chat"})
+    first = rule("CHARACTERS.md")
+    assert first["content"] == "# Characters\n\n- Budi wears a red cap.\n", "the starting text gives way to the first rule"
+    assert first["versions"][0]["note"] == "From the chat"
+    app.post(f"{base}/add", {"name": "CHARACTERS.md", "text": "- Budi wears a red cap."})
+    assert rule("CHARACTERS.md")["version"] == first["version"], "nothing is added twice"
+    app.post(f"{base}/add", {"name": "CHARACTERS.md", "text": "- Budi is ten."})
+    assert rule("CHARACTERS.md")["content"] == "# Characters\n\n- Budi wears a red cap.\n\n- Budi is ten.\n"
+    assert (app.folder(project) / "references/characters/CHARACTERS.md").read_text() == rule("CHARACTERS.md")["content"]
+    app.post(f"{base}/add", {"name": "GLOBAL_RULES.md", "text": "x"}, 404)
+    app.post(f"{base}/add", {"name": "CHARACTERS.md", "text": "  "}, 422)

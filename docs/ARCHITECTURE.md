@@ -17,6 +17,8 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 | Module (`app/backend/avs/`) | Task |
 | --- | --- |
 | `runner.py` | Queue, locks, processes, live status, cancel, retry, recovery after a crash |
+| `turns.py` | With automatic approval, decides which program may start next |
+| `load.py` | CPU, GPU and RAM use, from Windows under WSL |
 | `chat.py` | Conversations about a project: read-only, outside the queue |
 | `claude_cli.py` | The only place that knows Claude Code's options and output |
 | `context.py` | What Claude receives: rules in the system prompt, the request as the prompt |
@@ -41,6 +43,10 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **Final videos are never overwritten.** Each is hard-linked into `.versions/videos` and write-protected.
 - **The output folder holds copies.** Work happens on the Linux drive, because hard links, change notifications and kernel limits work reliably there.
 - **Windows Blender is started by the app,** not by the task, with a private copy of the script the user approved. It is stopped through its Windows process number.
+- **Tasks share a fixed set of processor cores.** The limit is a CPU affinity on the Claude process, which every program it starts inherits; Blender outside the sandbox gets a thread count. A program could widen its own affinity, so this protects comfort, not security.
+- **The chat only suggests rules.** A code block names the rule file, and the user's click saves it through the normal rules API.
+- **Automatic approval is a queue.** A request is approved when its turn comes. A command holds its turn until Claude Code reports its result, a Blender run until Blender ends. A Blender run does not wait for a command of its own task, because that command may have started it.
+- **A Blender run ends with the command that asked for it,** so a command that reached its time limit leaves no render behind.
 - **A stored project is frozen.** On a Windows drive there are no reliable permissions, times or notifications, so it is only read there. A move copies, reads back, compares, renames, updates the database and then deletes the original. A journal in `task_data/moves` lets the next start finish or undo an interrupted move.
 - **A chat is not a task.** It gets only reading tools, its own hook route with its own token, and a sandbox without a writable project folder. It takes no lock. Moving, cleaning and deleting a project wait until its answer has ended.
 - **Clean-up needs the digest of the list the user saw,** so files that appeared later are not deleted.
@@ -63,6 +69,7 @@ All phases are built.
 - **Network is not isolated.** Landlock version 1 controls files only. With web access off, web tools and download commands are refused, but a script could still open a connection.
 - **The command policy reads text and can be fooled,** for example by a script that deletes files. The kernel limits still apply: such a script cannot leave its project.
 - **Blender on Windows is outside the isolation.** The user approves the script text, but the script can load other files, such as the `.blend` file or a Python file of the project, that are not shown.
+- **Automatic approval removes the user from that check.** It is off by default and must be confirmed.
 - **Files a task may write can be damaged by it.** Copies are kept of files up to the limit in Settings (10 MB). A larger file that is rewritten in place loses its earlier content. Landlock version 1 also does not cover `truncate`, so it cannot stop a file outside the project from being emptied by a program that calls it directly.
 - **Claude Code needs its own sign-in,** so its process can read its configuration folder. Shell commands started by it cannot.
 - **Claude Code changes.** At start the app checks that every option it uses exists, and Diagnostics reports missing ones.

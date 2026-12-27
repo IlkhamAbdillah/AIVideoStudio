@@ -18,7 +18,7 @@ npx playwright test
 
 ## Map
 
-- `app/backend/avs/`: FastAPI, SQLAlchemy, SQLite. `studio.py` wires the services, `runner.py` runs tasks, `chat.py` answers in the read-only project chat, `library.py` tracks files, `exporter.py` copies finished videos, `storage.py` cleans up and moves projects, `adapters/` holds one file per external tool.
+- `app/backend/avs/`: FastAPI, SQLAlchemy, SQLite. `studio.py` wires the services, `runner.py` runs tasks, `turns.py` lets automatically approved programs start one at a time, `load.py` measures CPU, GPU and RAM, `chat.py` answers in the read-only project chat, `library.py` tracks files, `exporter.py` copies finished videos, `storage.py` cleans up and moves projects, `adapters/` holds one file per external tool.
 - `app/agent_tools/`: runs inside the sandbox, standard library only: launcher, permission hook, `studio` command.
 - `app/frontend/`: Next.js static export, Tailwind, SWR refreshed by server events (`lib/hooks.ts`). Pages use query parameters: `/project?id=1&tab=videos`.
 

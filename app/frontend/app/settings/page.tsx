@@ -102,6 +102,7 @@ function PreferencesForm({ saved }: { saved: Preferences }) {
           {number("task_timeout_minutes", "Time limit in minutes", "Waiting for your approval does not count.", { min: 1 })}
           {number("idle_timeout_minutes", "Stop after silence, in minutes", "Long renders are silent, so keep this above your longest render.", { min: 1 })}
           {number("max_concurrent_tasks", "Tasks at the same time", undefined, { min: 1, max: 8 })}
+          {number("cpu_percent", "Processor share for tasks, in percent", "All tasks together stay within this part of the CPU, so the computer stays usable. Lower is slower. Applies to tasks that start from now on.", { min: 10, max: 100 })}
           {number("auto_retry_transient", "Automatic retries", "Only when the Claude service was temporarily unavailable.", { max: 5 })}
           <div className="sm:col-span-2 lg:col-span-3">{toggle("resume_interrupted", "Continue interrupted tasks after a restart", "Otherwise they wait until you choose Continue.")}</div>
         </Panel>
@@ -112,6 +113,7 @@ function PreferencesForm({ saved }: { saved: Preferences }) {
           {toggle("confirm_deletes", "Ask before deleting files", "Also covers emptying files, removing write protection and stopping programs.")}
           {toggle("confirm_installs", "Ask before installing software", "For example npm or pip packages for an animation.")}
           {toggle("confirm_blender", "Ask before running a Blender script", "Blender on Windows is not covered by the isolation: a script can reach all your files. You approve each new script once per task.")}
+          {toggle("auto_approve", "Approve automatically, one program at a time", "Answers the questions above for you. The next program starts when the one before has finished, so the computer stays usable.")}
           {toggle("allow_web", "Allow web access", "For research and downloads. When off, web search is removed and download commands are refused.")}
           <div className="grid gap-5 sm:grid-cols-2">
             <Field label="Folders tasks may read" hint="One full path per line, for example a shared picture library. Tasks can never write there."><Textarea rows={3} value={v.extra_readonly_paths.join("\n")} onChange={(e) => set({ extra_readonly_paths: e.target.value ? e.target.value.split("\n") : [] })} className="font-mono text-xs" /></Field>
@@ -126,7 +128,7 @@ function PreferencesForm({ saved }: { saved: Preferences }) {
         </Panel>
       </Section>
       <div className="flex gap-2"><Button type="submit" disabled={!!busy || JSON.stringify(v) === JSON.stringify(saved)}>Save settings</Button><Button variant="ghost" onClick={() => setV(saved)}>Undo changes</Button></div>
-      <Confirm open={asking} onClose={() => setAsking(false)} title="Give tasks more freedom?" action="Yes, change it" onConfirm={() => void save(true)}>This opens folders to tasks, or removes a question before they delete or install something. It applies to every task that starts from now on.</Confirm>
+      <Confirm open={asking} onClose={() => setAsking(false)} title="Give tasks more freedom?" action="Yes, change it" onConfirm={() => void save(true)}>This opens folders to tasks, or lets them delete files, install software or run Blender scripts without asking you. A Blender script on Windows can reach all your files. Automatic approval applies at once, the rest to every task that starts from now on.</Confirm>
     </form>
   );
 }

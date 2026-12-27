@@ -32,6 +32,7 @@ from .schemas import (
     ProjectPatch,
     ReplyIn,
     RetryIn,
+    RuleAddIn,
     RuleIn,
     TaskIn,
 )  # fmt: skip
@@ -117,6 +118,12 @@ async def events(studio: S, request: Request) -> StreamingResponse:
             studio.bus.unsubscribe(queue)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/load", tags=["monitoring"])
+def load(studio: S) -> dict:
+    """Processor, graphics and memory use of this computer in the last minutes. Asking keeps the measurement running."""
+    return studio.load.view()
 
 
 @router.get("/overview", tags=["monitoring"])
@@ -362,7 +369,7 @@ def task_log(task_id: int, studio: S, attempt: int | None = None, after: int = -
 def approvals(studio: S) -> dict:
     with studio.db.read() as session:
         rows = session.scalars(select(Approval).where(Approval.status == "pending").order_by(Approval.id)).all()
-        return {"approvals": [views.approval(session, a) for a in rows]}
+        return {"auto": studio.preferences().auto_approve, "approvals": [views.approval(session, a) for a in rows]}
 
 
 @router.post("/approvals/{approval_id}", tags=["tasks"])
@@ -407,6 +414,18 @@ def save_project_rule(project_id: int, body: RuleIn, studio: S) -> dict:
         project = studio.project(session, project_id)
         studio.storage.require_workspace(project)
         rules.save(session, studio.layout, project, body.name, body.content, body.base_version, body.note)
+    studio.library.sync_project(project_id, final=True)
+    studio.bus.publish("rules", project_id=project_id)
+    return project_rules(project_id, studio)
+
+
+@router.post("/projects/{project_id}/rules/add", tags=["rules"])
+def add_project_rule(project_id: int, body: RuleAddIn, studio: S) -> dict:
+    """Adds text at the end of a rule file, for example a rule suggested in the chat."""
+    with studio.db.write() as session:
+        project = studio.project(session, project_id)
+        studio.storage.require_workspace(project)
+        rules.add(session, studio.layout, project, body.name, body.text, body.note)
     studio.library.sync_project(project_id, final=True)
     studio.bus.publish("rules", project_id=project_id)
     return project_rules(project_id, studio)
