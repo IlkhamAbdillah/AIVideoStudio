@@ -70,6 +70,10 @@ class Layout:
         return self.root / "global_rules"
 
     @property
+    def global_library(self) -> Path:
+        return self.root / "global_library"
+
+    @property
     def task_data(self) -> Path:
         return self.root / "task_data"
 
@@ -92,6 +96,9 @@ class Layout:
     def create(self) -> None:
         for path in (self.projects, self.global_rules, self.thumbs, self.backups, self.config):
             path.mkdir(parents=True, exist_ok=True)
+        if not self.global_library.exists():  # only the first time: the user may remove these folders
+            for name in ("characters", "environments", "styles", "audio"):
+                (self.global_library / name).mkdir(parents=True)
         for private in (self.database, self.config, self.task_data):
             private.chmod(0o700)
 

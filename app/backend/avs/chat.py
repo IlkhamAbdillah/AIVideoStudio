@@ -1,7 +1,9 @@
-"""Conversations about a project. Claude reads and answers here; it never produces anything.
+"""Conversations about a project, or about new projects and the global rules. Claude reads and answers here; it never
+produces anything.
 
 Three things keep it that way: Claude gets no tool that writes or runs commands, the hook allows reading in the
-project only, and the kernel gives the process no writable project folder. A chat is not a task: it uses no queue
+project only, and the kernel gives the process no writable project folder. A global chat has the folder of the global
+rules in place of a project. A chat is not a task: it uses no queue
 and no lock, so it also works while a video is being made.
 """
 
@@ -25,8 +27,8 @@ from pathlib import Path
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from . import context, rules
-from .claude_cli import READ_TOOLS, WEB_TOOLS, classify_failure, phase_of
+from . import context, global_library, rules
+from .claude_cli import READ_TOOLS, WEB_TOOLS, classify_failure, phase_of, token_usage
 from .errors import StudioError, conflict, not_found
 from .models import Chat, ChatMessage, Project, now
 from .policy import Decision, Rules, judge_file, judge_url
@@ -49,7 +51,7 @@ class Turn:
     """One answer that is being written."""
 
     chat_id: int
-    project_id: int
+    project_id: int | None  # None = the global chat
     message_id: int
     token: str = field(default_factory=lambda: "avs_" + secrets.token_urlsafe(32))
     parts: list[str] = field(default_factory=list)
@@ -60,6 +62,8 @@ class Turn:
     readable: list[Path] = field(default_factory=list)
     published: float = 0
     api_error: str | None = None
+    usage: dict | None = None  # stays unknown when an answer is stopped: Claude Code reports it at the end
+    cost: float | None = None
 
     @property
     def text(self) -> str:
@@ -105,12 +109,12 @@ class Chats:
     @staticmethod
     def chat(session: Session, chat_id: int) -> Chat:
         chat = session.get(Chat, chat_id)
-        if chat is None or session.get(Project, chat.project_id).deleted_at:
+        if chat is None or (chat.project_id is not None and session.get(Project, chat.project_id).deleted_at):
             raise not_found("The chat")
         return chat
 
-    def list(self, project_id: int) -> list[dict]:
-        with self.db.read() as session:
+    def list(self, project_id: int | None) -> list[dict]:
+        with self.db.read() as session:  # with None, SQLAlchemy asks for IS NULL
             rows = session.scalars(select(Chat).where(Chat.project_id == project_id).order_by(Chat.updated_at.desc()))
             return [self._head(c) for c in rows]
 
@@ -123,16 +127,16 @@ class Chats:
             chat = self.chat(session, chat_id)
             messages = [
                 {"id": m.id, "role": m.role, "text": m.text, "status": m.status, "error": m.error, "error_hint": m.error_hint,
-                 "activity": None, "created_at": m.created_at}
+                 "activity": None, "usage": m.usage, "cost_usd": m.cost_usd, "created_at": m.created_at}
                 for m in chat.messages
             ]  # fmt: skip
-            head = self._head(chat)
+            head = self._head(chat) | {"answering": turn is not None}  # as seen with the messages, not a moment later
         for message in messages:
             if turn and message["id"] == turn.message_id and message["status"] == "running":
                 message |= {"text": turn.text, "activity": turn.activity}
         return head | {"messages": messages}
 
-    def send(self, project: Callable[[Session], Project], chat_id: int | None, text: str) -> int:
+    def send(self, project: Callable[[Session], Project | None], chat_id: int | None, text: str) -> int:
         """Stores the message and starts the answer. Returns the chat's id."""
         turn = None
         try:
@@ -140,11 +144,13 @@ class Chats:
                 if self._closed:
                     raise conflict("AI Video Studio is closing.")
                 owner = project(session)
-                if owner.archived_at:
-                    raise conflict("This project is archived.", "Restore it before you continue the chat.")
-                self.require_workspace(owner)
+                project_id = owner.id if owner else None
+                if owner:
+                    if owner.archived_at:
+                        raise conflict("This project is archived.", "Restore it before you continue the chat.")
+                    self.require_workspace(owner)
                 if chat_id is None:
-                    chat = Chat(project_id=owner.id, title=re.sub(r"\s+", " ", text)[:80])
+                    chat = Chat(project_id=project_id, title=re.sub(r"\s+", " ", text)[:80])
                     session.add(chat)
                     session.flush()
                 else:
@@ -156,7 +162,7 @@ class Chats:
                 chat.updated_at = now()
                 session.flush()
                 # Inside the write, so that moving or deleting the project sees either this turn or none.
-                turn = Turn(chat.id, owner.id, answer.id)
+                turn = Turn(chat.id, project_id, answer.id)
                 self.running[chat.id] = turn
         except BaseException:
             if turn:
@@ -236,6 +242,7 @@ class Chats:
             with self.db.write() as session:
                 message = session.get(ChatMessage, turn.message_id)
                 message.text, message.status, message.error, message.error_hint = turn.text, status, redact(error) if error else None, hint or None
+                message.usage, message.cost_usd = turn.usage, turn.cost
                 session.get(Chat, turn.chat_id).updated_at = now()
         except Exception:
             log.exception("could not store the answer in chat %s", turn.chat_id)
@@ -248,11 +255,16 @@ class Chats:
         preferences = self.runner.preferences()
         info = self.runner.usable_cli()
         with self.db.write() as session:  # reading the rules may store a new version of them
-            project = session.get(Project, turn.project_id)
-            root = self.runner.library.root(project)
+            project = session.get(Project, turn.project_id) if turn.project_id is not None else None
+            root = self.runner.library.root(project) if project else self.layout.global_rules
             if not root.is_dir():
-                raise Failure("folder_missing", f"The project folder {root} does not exist.", "Restore the folder, then try again.")
-            system = context.chat_prompt(rules.for_task(session, self.layout, project), self.runner.project_state(session, project))
+                raise Failure("folder_missing", f"The folder {root} does not exist.", "Restore the folder, then try again.")
+            current, library = rules.for_task(session, self.layout, project), global_library.guide(self.layout)
+            if project:
+                system = context.chat_prompt(current, self.runner.project_state(session, project), library)
+            else:
+                query = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.updated_at.desc())
+                system = context.global_chat_prompt(current, list(session.scalars(query)), library)
             chat = session.get(Chat, turn.chat_id)
             resume = chat.session_id
             earlier = [(m.role, m.text) for m in chat.messages[:-2] if m.text]
@@ -260,7 +272,8 @@ class Chats:
         prompt = text if resume or not earlier else context.chat_history(earlier, text, HISTORY_LIMIT)
 
         sandbox = TaskSandbox(self.env, self.layout, self._folder(turn.chat_id), root, [], preferences.extra_readonly_paths)
-        turn.readable = [Path(p).resolve() for p in preferences.extra_readonly_paths] + [self.layout.global_rules.resolve()]
+        shared = [self.layout.global_rules.resolve(), self.layout.global_library.resolve()]
+        turn.readable = [Path(p).resolve() for p in preferences.extra_readonly_paths] + shared
         turn.rules = Rules(root.resolve(), sandbox.tmp.resolve(), allow_web=preferences.allow_web)
         system_file = sandbox.control / "system_prompt.md"
         system_file.write_text(system, "utf-8")
@@ -289,6 +302,8 @@ class Chats:
             final = self._follow(turn, process, prompt)
         finally:
             self._end(process, marker)
+        if final:
+            self._measure(turn, final, continued=bool(resume))
         said = redact(errors.read_text("utf-8", errors="replace")[-2000:]).strip()
         if final is None or final.get("is_error") or process.returncode != 0:
             said = redact(str((final or {}).get("result") or "")) or said or f"Claude Code ended with exit code {process.returncode}."
@@ -305,6 +320,18 @@ class Chats:
             turn.parts = [str(final.get("result") or "").strip()]
         if not turn.text:
             raise Failure("no_answer", "Claude gave no answer.", "Send your message again.")
+
+    def _measure(self, turn: Turn, final: dict, *, continued: bool) -> None:
+        """Claude Code reports the tokens of this answer, but the cost of the whole session up to now."""
+        turn.usage, total = token_usage(final) or None, final.get("total_cost_usd")
+        if total is None:
+            return
+        with self.db.write() as session:
+            chat = session.get(Chat, turn.chat_id)
+            before = chat.session_cost if continued else 0
+            chat.session_cost = total
+        if before is not None:  # unknown for a session from before the app kept it
+            turn.cost = total - before if total >= before else total
 
     def _follow(self, turn: Turn, process: subprocess.Popen, prompt: str) -> dict | None:
         lines: queue.Queue[bytes | None] = queue.Queue()

@@ -135,7 +135,7 @@ function PreferencesForm({ saved }: { saved: Preferences }) {
 
 function Storage({ settings }: { settings: Settings }) {
   const { busy, run } = useAction();
-  const names: Record<string, string> = { projects: "Projects", global_rules: "Global rules", task_data: "Task data and logs", database: "Database", backups: "Backups", config: "Configuration" };
+  const names: Record<string, string> = { projects: "Projects", global_rules: "Global rules", global_library: "Global library", task_data: "Task data and logs", database: "Database", backups: "Backups", config: "Configuration" };
   return (
     <Section title="Storage">
       <Panel className="space-y-4 p-5">

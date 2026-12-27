@@ -7,6 +7,7 @@ RuleVersion, including edits made outside the app, so nothing is ever lost.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -127,7 +128,7 @@ def save(session: Session, layout: Layout, project: Project | None, name: str, c
     record(session, "rule", f"{name} saved as version {version.number}.", project_id=rule_set.project_id)
 
 
-def add(session: Session, layout: Layout, project: Project, name: str, text: str, note="") -> None:
+def add(session: Session, layout: Layout, project: Project | None, name: str, text: str, note="") -> None:
     """Puts `text` at the end of a rule file. Nothing changes if the file already contains it."""
     text = text.replace("\r\n", "\n").strip()
     if not text:
@@ -139,8 +140,9 @@ def add(session: Session, layout: Layout, project: Project, name: str, text: str
     content = rule_set.versions[-1].content
     if text in content:
         return
-    if content == PROJECT_TEMPLATES[name]:
-        content = content.split("\n", 1)[0]  # only the title; the rest told the user what to write here
+    if project and content == PROJECT_TEMPLATES[name]:
+        # Only the title: the rest told the user what to write here. The starting text of global files is real rules.
+        content = content.split("\n", 1)[0]
     save(session, layout, project, name, f"{content.rstrip()}\n\n{text}\n".lstrip(), None, note)
 
 
@@ -191,12 +193,24 @@ def version_text(session: Session, project: Project | None, name: str, number: i
     return version.content
 
 
-def for_task(session: Session, layout: Layout, project: Project) -> list[tuple[RuleFile, RuleVersion]]:
-    """Current rules, highest priority first."""
-    ensure(session, layout, None)
-    ensure(session, layout, project)
+def naming(session: Session, reference: str) -> list[str]:
+    """The current rule files that name an entry of the global library, or something inside it."""
+    pattern = re.compile(re.escape(reference) + r"(?![\w-]|\.\w)")
     found = []
-    for owner in (None, project):
+    for rule_set in session.scalars(select(RuleSet).order_by(RuleSet.project_id, RuleSet.name)):
+        project = session.get(Project, rule_set.project_id) if rule_set.project_id else None
+        if project and project.deleted_at:
+            continue
+        if rule_set.versions and pattern.search(rule_set.versions[-1].content):
+            found.append(f"{rule_set.name} ({project.name if project else 'global'})")
+    return found
+
+
+def for_task(session: Session, layout: Layout, project: Project | None) -> list[tuple[RuleFile, RuleVersion]]:
+    """Current rules, highest priority first. Without a project, the global ones."""
+    found = []
+    for owner in (None, project) if project else (None,):
+        ensure(session, layout, owner)
         for item in definitions(owner):
             latest = _find(session, owner, item.name).versions[-1]
             if len(latest.content.encode()) > MAX_BYTES:

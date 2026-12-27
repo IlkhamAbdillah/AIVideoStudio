@@ -5,6 +5,7 @@
 /projects/
 /output/
 /global_rules/
+/global_library/
 /task_data/
 /database/
 /config/*

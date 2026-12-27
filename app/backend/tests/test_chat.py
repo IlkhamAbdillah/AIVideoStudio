@@ -223,3 +223,98 @@ def test_a_rule_from_the_chat_is_added_once(app):
     assert (app.folder(project) / "references/characters/CHARACTERS.md").read_text() == rule("CHARACTERS.md")["content"]
     app.post(f"{base}/add", {"name": "GLOBAL_RULES.md", "text": "x"}, 404)
     app.post(f"{base}/add", {"name": "CHARACTERS.md", "text": "  "}, 422)
+
+
+def ask_globally(app, text: str) -> tuple[dict, dict]:
+    chat = app.post("/chats", {"message": text}, 201)
+    return chat, answer(app, chat)
+
+
+def test_the_global_chat_knows_the_projects_and_the_global_rules(app):
+    project = app.project(name="Lava", description="How magma rises")
+    app.call("PUT", "/rules/global", json={"name": "AUDIO_GUIDELINES.md", "content": "Never use a kazoo."})
+    chat, reply = ask_globally(app, "[[system “Lava” (long-form, short-form): How magma rises]] [[system Never use a kazoo.]]")
+    assert reply["status"] == "done" and reply["text"] == "known\n\nknown" and chat["project_id"] is None
+    app.post(f"/chats/{chat['id']}/messages", {"message": "Again [[say Yes]]"}, 201)
+    assert answer(app, chat)["text"] == "Yes"
+    ask(app, project, "[[say x]]")
+    assert [c["id"] for c in app.get("/chats")["chats"]] == [chat["id"]], "each list has its own conversations"
+    assert chat["id"] not in [c["id"] for c in app.get(f"/chats?project_id={project['id']}")["chats"]]
+    app.call("DELETE", f"/chats/{chat['id']}")
+    assert app.get("/chats")["chats"] == []
+
+
+@pytest.mark.parametrize("hook", [True, False])
+def test_the_global_chat_cannot_change_anything(app, monkeypatch, hook):
+    from avs.policy import Decision
+
+    if not hook:
+        monkeypatch.setattr("avs.chat.Chats.judge", staticmethod(lambda *a: Decision("allow")))
+    root = app.folder(app.project())
+    app.get("/rules/global")
+    before = snapshot(app.root / "global_rules") | snapshot(root)
+    ask_globally(app, f"[[write GLOBAL_RULES.md|x]] [[write new.md|x]] [[bash touch b.md]] [[write {root}/work/x.txt|x]] [[say tried]]")
+    assert snapshot(app.root / "global_rules") | snapshot(root) == before
+
+
+def test_the_global_chat_reads_global_rules_but_no_project(app):
+    root = app.folder(app.project())
+    chat = app.post("/chats", {"message": "[[sleep 20]]"}, 201)
+    turn = app.until(lambda: (t := app.studio.chats.running.get(chat["id"])) and t.rules and t)
+
+    def judge(path):
+        return app.studio.chats.judge(turn, "Read", {"file_path": str(path)}).action
+
+    assert judge("GLOBAL_RULES.md") == "allow"
+    assert judge(root / "PROJECT_INFO.md") == judge(app.root / "config/access_key") == "deny"
+    app.post(f"/chats/{chat['id']}/stop")
+    answer(app, chat)
+
+
+def test_a_global_rule_from_the_chat_keeps_the_starting_rules(app):
+    def rule():
+        return next(r for r in app.get("/rules/global")["rules"] if r["name"] == "AUDIO_GUIDELINES.md")
+
+    start = rule()
+    for _ in range(2):  # nothing is added twice
+        app.post("/rules/global/add", {"name": "AUDIO_GUIDELINES.md", "text": "- No kazoo.", "note": "From the chat"})
+    assert rule()["content"] == start["content"] + "\n- No kazoo.\n" and rule()["version"] == start["version"] + 1
+    assert (app.root / "global_rules/AUDIO_GUIDELINES.md").read_text() == rule()["content"]
+    app.post("/rules/global/add", {"name": "CHARACTERS.md", "text": "x"}, 404)
+
+
+def test_tokens_are_kept_for_complete_answers_only(app):
+    chat, reply = ask_globally(app, "[[say x]]")
+    assert reply["usage"] == {"input_tokens": 10, "output_tokens": 5} and reply["cost_usd"] == 0.01
+    app.post(f"/chats/{chat['id']}/messages", {"message": "[[say y]]"}, 201)
+    assert answer(app, chat)["cost_usd"] == pytest.approx(0.02), "only this answer, not the session"
+    app.post(f"/chats/{chat['id']}/messages", {"message": "[[say Half]] [[sleep 30]]"}, 201)
+    app.until(lambda: app.get(f"/chats/{chat['id']}")["messages"][-1]["text"])
+    app.post(f"/chats/{chat['id']}/stop")
+    stopped = answer(app, chat)
+    assert stopped["status"] == "cancelled" and stopped["usage"] is None and stopped["cost_usd"] is None
+
+
+def test_chats_survive_the_change_of_the_database(tmp_path):
+    from alembic import command
+
+    from avs.db import Database
+
+    database = Database(tmp_path)
+    config = database._alembic()
+    with database._write.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0004")
+        connection.commit()
+    with sqlite3.connect(database.path) as db:
+        columns = "id, name, description, instructions, dir_name, created_at, updated_at"
+        db.execute(f"INSERT INTO projects ({columns}) VALUES (1, 'P', '', '', 'p', '2026-01-01', '2026-01-01')")
+        db.execute("INSERT INTO chats (id, project_id, title, created_at, updated_at) VALUES (1, 1, 'Old', '2026-01-01', '2026-01-01')")
+        db.execute("INSERT INTO chat_messages (chat_id, role, text, status, created_at) VALUES (1, 'user', 'hello', 'done', '2026-01-01')")
+    database.migrate()
+    with sqlite3.connect(database.path) as db:
+        assert db.execute("SELECT c.title, m.text FROM chats c JOIN chat_messages m ON m.chat_id = c.id").fetchall() == [("Old", "hello")]
+        assert db.execute("SELECT name FROM sqlite_master WHERE name = 'ix_chats_project_id'").fetchone()
+    with database._write.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+    database.dispose()

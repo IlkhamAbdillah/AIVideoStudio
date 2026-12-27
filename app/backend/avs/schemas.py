@@ -74,7 +74,20 @@ class ChatIn(Body):
 
 
 class NewChatIn(ChatIn):
-    project_id: int
+    project_id: int | None = Field(None, description="Leave out for the global chat.")
+
+
+class PlanStartIn(Body):
+    until: int = Field(ge=1, le=100, description="The last step to carry out. The first open one starts now.")
+
+
+class FolderIn(Body):
+    path: str = Field(min_length=1, max_length=500)
+
+
+class LibraryMoveIn(Body):
+    path: str = Field(min_length=1, max_length=500)
+    folder: str = Field(max_length=500, description="Empty for the top of the library.")
 
 
 class RetryIn(Body):

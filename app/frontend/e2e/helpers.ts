@@ -25,6 +25,7 @@ export async function project(page: Page, name: string, kinds = ["long", "short"
 
 export async function send(page: Page, id: number, instruction: string) {
   await page.goto(`/project?id=${id}&tab=instructions`);
+  await page.getByLabel("Kind of work").selectOption("general"); // a new production would only be planned
   await page.getByLabel("What should Claude do?").fill(instruction);
   await page.getByRole("button", { name: "Send to Claude" }).click();
   await expect(page.getByRole("heading", { name: /^Task \d+/ })).toBeVisible();

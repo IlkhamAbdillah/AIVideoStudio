@@ -38,7 +38,7 @@ def check_output_dir(raw: str, layout: Layout) -> Path:
     if re.match(r"^/mnt/[a-z]$", str(path)) or path == Path("/"):
         raise invalid("Choose a folder, not a whole drive.")
     path = path.resolve()
-    for private in (layout.projects, layout.global_rules, layout.task_data, layout.database, layout.config):
+    for private in (layout.projects, layout.global_rules, layout.global_library, layout.task_data, layout.database, layout.config):
         if path.is_relative_to(private) or private.is_relative_to(path):
             raise invalid(f"{raw} is used by the app itself.", "Choose another folder.")
     try:

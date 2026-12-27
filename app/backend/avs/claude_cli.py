@@ -186,6 +186,11 @@ def short_path(path) -> str:
     return "/".join(parts[-3:]) or "a file"
 
 
+def token_usage(final: dict) -> dict[str, int]:
+    """The token counts of the event that ends a run."""
+    return {k: v for k, v in (final.get("usage") or {}).items() if k.endswith("_tokens") and isinstance(v, int)}
+
+
 def result_text(content) -> str:
     if isinstance(content, str):
         return content

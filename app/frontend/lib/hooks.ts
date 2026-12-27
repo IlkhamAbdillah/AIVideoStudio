@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import useSWR, { mutate } from "swr";
 import { api, ApiError } from "./api";
 
-export function useApi<T>(path: string | null, options: { every?: number } = {}) {
+export function useApi<T>(path: string | null, options: { every?: number | ((latest: T | undefined) => number) } = {}) {
   return useSWR<T, ApiError>(path, (key: string) => api<T>(key), { keepPreviousData: true, shouldRetryOnError: false, refreshInterval: options.every ?? 0 });
 }
 
@@ -22,6 +22,8 @@ const AFFECTED: Record<string, string[]> = {
   project: ["/projects", "/overview", "/activity", "/storage"],
   chat: ["/chats"],
   rules: ["/rules", "/projects"],
+  global_library: ["/library"],
+  heavy: ["/heavy"],
   approvals: ["/approvals", "/overview", "/tasks"],
   resync: ["/"],
 };

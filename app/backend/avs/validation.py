@@ -26,7 +26,7 @@ def check_video(facts: dict | None, path: str, wanted: ProjectFormat) -> list[st
     return problems
 
 
-def check_result(root: Path, result: dict | None, new_videos: list[VideoOutput], formats: dict[str, ProjectFormat]) -> list[dict]:
+def check_result(root: Path, result: dict | None, new_videos: list[VideoOutput], formats: dict[str, ProjectFormat], *, planning: bool = False) -> list[dict]:
     """[{name, ok, detail}] - a failed entry means the task did not succeed."""
     checks = []
     report = result or {}
@@ -37,6 +37,11 @@ def check_result(root: Path, result: dict | None, new_videos: list[VideoOutput],
             "detail": "Claude reported its result." if result else "Claude ended without the required result report.",
         }
     )
+    if planning:
+        steps = report.get("plan") or []
+        if result and report.get("outcome") == "planned":
+            checks.append({"name": "Plan", "ok": bool(steps), "detail": f"{len(steps)} steps." if steps else "The plan has no steps."})
+        return checks
     missing = []
     deliverables = report.get("deliverables", [])
     for item in deliverables:

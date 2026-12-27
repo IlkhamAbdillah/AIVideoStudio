@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Panel } from "@/components/common";
 import { Status } from "@/components/status";
 import type { Task } from "@/lib/api";
-import { clock, FORMAT_NAME, seconds, TASK_TYPES, when } from "@/lib/format";
+import { clock, FORMAT_NAME, seconds, taskKind, when } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 
 export function Elapsed({ task }: { task: Task }) {
@@ -23,7 +23,7 @@ export function TaskList({ tasks, showProject }: { tasks: Task[]; showProject?: 
               <div className="min-w-0">
                 <p className="truncate font-medium">{t.instruction}</p>
                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                  Task {t.id}{showProject && `, ${t.project_name}`}, {TASK_TYPES[t.type]}{t.revision ? ` ${t.revision}` : ""}, {FORMAT_NAME[t.target_format]}
+                  Task {t.id}{showProject && `, ${t.project_name}`}, {taskKind(t)}, {FORMAT_NAME[t.target_format]}
                 </p>
                 {(t.active ? t.status_detail : t.error_message) && (
                   <p className={`mt-1 truncate text-xs ${t.active ? "text-foreground/80" : "text-destructive"}`}>{t.active ? t.status_detail : t.error_message}</p>

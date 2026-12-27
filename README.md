@@ -50,6 +50,11 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 
 - **From instruction to finished video**, in long-form (16:9), short-form (9:16) or both. Each format is composed separately, not cropped from the other.
 - **Project chat** for ideas, scripts and feedback. Claude knows the project but can only read there. Rules it suggests are saved with one button. Videos are made only from instructions.
+- **Global chat** for ideas for new projects and for changing the global rules. One button turns an idea into a project, another saves a rule.
+- **A plan before every new production.** Claude first writes the steps and makes nothing. You start them one by one, or up to the step you choose.
+- **Global library** of characters, places, styles and sounds that every project can use and global rules can name. Music and sound effects that Claude makes are added by themselves and used again.
+- **Warning during heavy work:** every page shows when a task works the processor or graphics card hard, and since when.
+- **Token information** for every chat answer and the whole chat, with the state of your Claude limits when Claude Code reports it.
 - **Three levels of rules:** global rules, project rules and scene instructions. If a request conflicts with a rule, the task stops and asks you.
 - **Revisions by description** of a script, scene, visual, the audio or the whole video. Earlier versions stay available.
 - **Production queue** with a live log, cancel, retry and continue. Tasks of different projects can run at the same time.
@@ -90,6 +95,7 @@ AIVideoStudio/
 ├── docs/               guides and screenshots
 ├── projects/           your projects, with all generated files
 ├── global_rules/       rules for every project
+├── global_library/     characters and other material for every project
 ├── database/           SQLite database and daily backups
 ├── task_data/          server log, task context and thumbnails
 ├── config/             access key and your own tools
@@ -163,6 +169,8 @@ You can also add pictures and documents under **Assets > references**.
 ### 4. Think it through in the chat (optional)
 
 Open **Chat** in the project to look for ideas or to discuss the script. Claude can read the project, but cannot change files or start work there. If it suggests an instruction, **Use as instruction** puts the text into the form on **Instructions**, where you can edit and send it. If it suggests a rule, **Add to** saves it in the project's rules.
+
+**Global chat** in the main menu works the same way for everything outside a single project. Ask there for ideas for new videos: **Use as new project** opens the form with the idea filled in. Ask for global rules, and **Add to** or **Replace** saves them for all projects.
 
 ### 5. Give an instruction
 

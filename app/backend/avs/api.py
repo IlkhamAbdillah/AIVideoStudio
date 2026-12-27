@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from sqlalchemy import func, or_, select
 
-from . import __version__, diagnostics, media, rules, views
+from . import __version__, diagnostics, global_library, media, rules, views
 from .activity import record
 from .errors import StudioError, invalid, not_found
 from .models import ActivityLog, Approval, Asset, Project, Revision, Task, TaskExecution, VideoOutput
@@ -23,10 +24,13 @@ from .schemas import (
     ChatIn,
     CleanupIn,
     DecisionIn,
+    FolderIn,
     IntegrationIn,
+    LibraryMoveIn,
     LoginIn,
     MoveIn,
     NewChatIn,
+    PlanStartIn,
     PreferencesIn,
     ProjectIn,
     ProjectPatch,
@@ -126,13 +130,27 @@ def load(studio: S) -> dict:
     return studio.load.view()
 
 
+@router.get("/heavy", tags=["monitoring"])
+def heavy(studio: S) -> dict:
+    """Tasks that use the processor or the graphics card heavily right now, and since when."""
+    with studio.db.read() as session:
+        return {
+            "total_cores": os.cpu_count(),
+            "items": [
+                {"task_id": i.run.task_id, "project_name": session.get(Project, i.run.project_id).name, "kind": i.kind, "program": i.program,
+                 "since": i.since, "cores": None if i.cores is None else round(i.cores, 1)}
+                for i in studio.heavy.view()
+            ],
+        }  # fmt: skip
+
+
 @router.get("/overview", tags=["monitoring"])
 def overview(studio: S) -> dict:
     with studio.db.read() as session:
         active = session.scalars(select(Task).where(Task.status.not_in(FINISHED)).order_by(Task.id)).all()
         attention = session.scalars(
             select(Task).join(Project).where(
-                Task.status.in_(("needs_input", "failed")), Project.deleted_at.is_(None), Project.archived_at.is_(None)
+                Task.status.in_(("needs_input", "planned", "failed")), Project.deleted_at.is_(None), Project.archived_at.is_(None)
             ).order_by(Task.id.desc()).limit(200)
         ).all()  # fmt: skip
         # Only the newest task of a project matters here; later instructions replaced the older ones.
@@ -141,16 +159,12 @@ def overview(studio: S) -> dict:
         projects = session.scalars(
             select(Project).where(Project.deleted_at.is_(None), Project.archived_at.is_(None)).order_by(Project.updated_at.desc()).limit(8)
         ).all()
-        videos = session.scalars(
-            select(VideoOutput).join(Project).where(Project.deleted_at.is_(None), VideoOutput.kind == "final").order_by(VideoOutput.id.desc()).limit(6)
-        ).all()
         pending = session.scalars(select(Approval).where(Approval.status == "pending").order_by(Approval.id)).all()
         return {
             "active": [views.task(studio, session, t) for t in active],
             "attention": [views.task(studio, session, t) for t in attention[:6]],
             "approvals": [views.approval(session, a) for a in pending],
             "projects": [views.project(studio, session, p) for p in projects],
-            "videos": [views.video(studio, session, v) for v in videos],
             "usage_limits": studio.runner.usage_limits,
         }
 
@@ -263,6 +277,20 @@ async def upload(project_id: int, request: Request, studio: S, folder: str, name
         studio.storage.require_workspace(project)
         root = studio.library.root(project)
     temporary, target = studio.save_upload(root, folder, name)
+    size = await _receive(request, temporary, target)
+    relative = str(target.relative_to(root.resolve()))
+
+    def register() -> None:
+        with studio.db.write() as session:
+            record(session, "file", f"Added by you: {relative}", project_id=project_id)
+        studio.library.sync_project(project_id, final=True)
+
+    await asyncio.to_thread(register)
+    return {"path": relative, "size": size}
+
+
+async def _receive(request: Request, temporary: Path, target: Path) -> int:
+    """Stores the body of a request under a new name. Returns its size."""
     size = 0
     try:
         with temporary.open("xb") as handle:
@@ -276,15 +304,7 @@ async def upload(project_id: int, request: Request, studio: S, folder: str, name
         os.link(temporary, target)  # fails instead of replacing a file that appeared meanwhile
     finally:
         temporary.unlink(missing_ok=True)
-    relative = str(target.relative_to(root.resolve()))
-
-    def register() -> None:
-        with studio.db.write() as session:
-            record(session, "file", f"Added by you: {relative}", project_id=project_id)
-        studio.library.sync_project(project_id, final=True)
-
-    await asyncio.to_thread(register)
-    return {"path": relative, "size": size}
+    return size
 
 
 # ---- tasks ----
@@ -301,7 +321,7 @@ def list_tasks(
         elif state == "finished":
             where.append(Task.status.in_(FINISHED))
         elif state == "failed":
-            where.append(Task.status.in_(("failed", "needs_input")))
+            where.append(Task.status.in_(("failed", "needs_input", "planned")))
         total = session.scalar(select(func.count()).select_from(Task).where(*where))
         order = Task.id.asc() if state == "active" else Task.id.desc()
         rows = session.scalars(select(Task).where(*where).order_by(order).limit(limit).offset(offset)).all()
@@ -341,6 +361,19 @@ def retry_task(task_id: int, studio: S, body: RetryIn | None = None) -> dict:
 def reply(task_id: int, body: ReplyIn, studio: S) -> dict:
     """Answer a finished task; creates a new task that continues the conversation."""
     return get_task(studio.reply(task_id, body.message, body.request_key), studio)
+
+
+@router.post("/tasks/{task_id}/plan/start", tags=["tasks"], status_code=201)
+def start_plan(task_id: int, body: PlanStartIn, studio: S) -> dict:
+    """Carry out the plan of this task up to a step. The steps run one after the other; a problem stops them."""
+    return get_task(studio.start_plan(task_id, body.until), studio)
+
+
+@router.post("/tasks/{task_id}/plan/stop", tags=["tasks"])
+def stop_plan(task_id: int, studio: S) -> dict:
+    """Let the running step finish, but start no further ones."""
+    studio.stop_plan(task_id)
+    return get_task(task_id, studio)
 
 
 @router.get("/tasks/{task_id}/log", tags=["tasks"])
@@ -395,6 +428,15 @@ def save_global_rule(body: RuleIn, studio: S) -> dict:
     return global_rules(studio)
 
 
+@router.post("/rules/global/add", tags=["rules"])
+def add_global_rule(body: RuleAddIn, studio: S) -> dict:
+    """Adds text at the end of a global rule file, for example a rule suggested in the global chat."""
+    with studio.db.write() as session:
+        rules.add(session, studio.layout, None, body.name, body.text, body.note)
+    studio.bus.publish("rules", project_id=None)
+    return global_rules(studio)
+
+
 @router.get("/rules/global/{name}/versions/{number}", tags=["rules"], response_class=PlainTextResponse)
 def global_rule_version(name: str, number: int, studio: S) -> str:
     with studio.db.read() as session:
@@ -435,6 +477,96 @@ def add_project_rule(project_id: int, body: RuleAddIn, studio: S) -> dict:
 def project_rule_version(project_id: int, name: str, number: int, studio: S) -> str:
     with studio.db.read() as session:
         return rules.version_text(session, studio.project(session, project_id), name, number)
+
+
+# ---- global library ----
+
+
+@router.get("/library", tags=["library"])
+def browse_library(studio: S, path: str = "") -> dict:
+    """One folder of the material that all projects share."""
+    found = global_library.view(studio.layout, path)
+    return {**found, "location": display_path(studio.layout.global_library / found["path"])}
+
+
+@router.post("/library/folders", tags=["library"], status_code=201)
+def create_library_folder(body: FolderIn, studio: S) -> dict:
+    global_library.create_folder(studio.layout, body.path)
+    studio.bus.publish(global_library.NAME)
+    return browse_library(studio, body.path)
+
+
+@router.put("/library/files", tags=["library"], status_code=201)
+async def upload_to_library(request: Request, studio: S, name: str, folder: str = "") -> dict:
+    """The body is the file itself. Nothing is replaced."""
+    temporary, target = studio.save_shared_upload(folder, name)
+    size = await _receive(request, temporary, target)
+    relative = str(target.relative_to(studio.layout.global_library.resolve()))
+    await asyncio.to_thread(_library_changed, studio, f"Added to the global library: {relative}")
+    return {"path": relative, "size": size}
+
+
+@router.post("/library/move", tags=["library"])
+def move_in_library(body: LibraryMoveIn, studio: S) -> dict:
+    """Moves a file or folder into another folder. `named_in` lists the rule files that still use the old path."""
+    old, new = global_library.move(studio.layout, body.path, body.folder)
+    _library_changed(studio, f"Moved in the global library: {old} to {new}")
+    with studio.db.read() as session:
+        return {"path": new, "named_in": rules.naming(session, f"{global_library.NAME}/{old}")}
+
+
+@router.delete("/library/entries", tags=["library"])
+def remove_from_library(path: str, studio: S) -> dict:
+    """Moves a file or folder to the trash of the library."""
+    target = global_library.trash(studio.layout, path)
+    _library_changed(studio, f"Removed from the global library: {path}. It is in {target.parent}.")
+    return {"moved_to": str(target)}
+
+
+def _library_changed(studio: Studio, message: str) -> None:
+    with studio.db.write() as session:
+        record(session, "file", message)
+    studio.bus.publish(global_library.NAME)
+
+
+def _library_file(studio: Studio, path: str) -> Path:
+    file = global_library.locate(studio.layout, path)
+    if not file.is_file():
+        raise not_found("The file")
+    return file
+
+
+@router.get("/library/preview", tags=["library"])
+def library_preview(path: str, studio: S) -> Response:
+    file, kind = _library_file(studio, path), media.kind_of(path)
+    if kind not in ("image", "video", "audio"):
+        raise not_found("A preview")
+    if file.suffix.lower() == ".svg":
+        return _file(file, media.mime_of(path))
+    facts = file.stat()
+    name = hashlib.sha256(path.encode()).hexdigest()[:24]
+    return _thumbnail(studio, f"library-{name}-{facts.st_mtime_ns}-{facts.st_size}", file, kind, None)
+
+
+@router.get("/library/content", tags=["library"])
+def library_content(path: str, studio: S, download: bool = False) -> FileResponse:
+    file = _library_file(studio, path)
+    return _file(file, media.mime_of(path), file.name if download else None)
+
+
+@router.get("/library/text", tags=["library"])
+def library_text(path: str, studio: S) -> dict:
+    return _text(_library_file(studio, path), path)
+
+
+@router.post("/library/open", tags=["library"])
+def open_library(studio: S, path: str = "") -> dict:
+    """Show a folder or file of the library in the file manager of this computer."""
+    target = global_library.locate(studio.layout, path)
+    if not target.exists():
+        raise not_found("The folder")
+    open_in_file_manager(target)
+    return {"opened": str(target)}
 
 
 # ---- assets ----
@@ -545,11 +677,15 @@ def asset_content(asset_id: int, studio: S, version: int | None = None, download
 def asset_text(asset_id: int, studio: S, version: int | None = None) -> dict:
     with studio.db.read() as session:
         a, path = studio.asset_file(session, asset_id, version)
-    if not media.is_text(a.path):
+    return _text(path, a.path)
+
+
+def _text(path: Path, name: str) -> dict:
+    if not media.is_text(name):
         raise invalid("This file is not text.")
     with path.open("rb") as handle:
         data = handle.read(TEXT_LIMIT + 1)
-    return {"path": a.path, "text": data[:TEXT_LIMIT].decode("utf-8", errors="replace"), "truncated": len(data) > TEXT_LIMIT}
+    return {"path": name, "text": data[:TEXT_LIMIT].decode("utf-8", errors="replace"), "truncated": len(data) > TEXT_LIMIT}
 
 
 @router.post("/assets/{asset_id}/versions/{number}/restore", tags=["assets"])
@@ -630,9 +766,10 @@ def configure_integration(name: str, body: IntegrationIn, studio: S) -> dict:
 @router.get("/settings", tags=["settings"])
 def get_settings(studio: S) -> dict:
     env = studio.env
+    folders = ("projects", "global_rules", "global_library", "task_data", "database", "backups", "config")
     return {
         "values": studio.preferences().model_dump(),
-        "folders": {n: display_path(getattr(studio.layout, n)) for n in ("projects", "global_rules", "task_data", "database", "backups", "config")},
+        "folders": {n: display_path(getattr(studio.layout, n)) for n in folders},
         "output": {**display_path(studio.output_dir()), "default": not studio.preferences().output_dir, "problem": studio.exporter.problem},
         "server": {"address": f"http://{env.host}:{env.port}", "login_required": env.require_login, "version": __version__,
                    "remote_access": env.allow_remote},
@@ -669,16 +806,22 @@ def open_output_folder(studio: S, project_id: int | None = None, video_id: int |
 
 
 @router.get("/chats", tags=["chat"])
-def list_chats(project_id: int, studio: S) -> dict:
-    with studio.db.read() as session:
-        studio.project(session, project_id)
-    return {"chats": studio.chats.list(project_id)}
+def list_chats(studio: S, project_id: int | None = None) -> dict:
+    """The conversations about a project, or the global ones."""
+    if project_id is not None:
+        with studio.db.read() as session:
+            studio.project(session, project_id)
+    return {"chats": studio.chats.list(project_id), "usage_limits": studio.runner.usage_limits}
 
 
 @router.post("/chats", tags=["chat"], status_code=201)
 def new_chat(body: NewChatIn, studio: S) -> dict:
-    """A conversation about a project. Claude can read and answer here, but not change anything."""
-    return studio.chats.view(studio.chats.send(lambda session: studio.project(session, body.project_id), None, body.message))
+    """A conversation about a project, or about new projects and the global rules. Claude can read and answer, but not change anything."""
+
+    def owner(session):
+        return None if body.project_id is None else studio.project(session, body.project_id)
+
+    return studio.chats.view(studio.chats.send(owner, None, body.message))
 
 
 @router.get("/chats/{chat_id}", tags=["chat"])
@@ -689,7 +832,8 @@ def get_chat(chat_id: int, studio: S) -> dict:
 @router.post("/chats/{chat_id}/messages", tags=["chat"], status_code=201)
 def send_message(chat_id: int, body: ChatIn, studio: S) -> dict:
     def owner(session):
-        return studio.project(session, studio.chats.chat(session, chat_id).project_id)
+        project_id = studio.chats.chat(session, chat_id).project_id
+        return None if project_id is None else studio.project(session, project_id)
 
     return studio.chats.view(studio.chats.send(owner, chat_id, body.message))
 

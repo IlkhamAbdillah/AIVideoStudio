@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Film, Play } from "lucide-react";
+import { Download, Film } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { cn } from "cn";
@@ -34,20 +34,6 @@ export function Player({ video, className }: { video: Video; className?: string 
         <Notice tone="attention" title="This browser may not be able to play this file.">{video.playback_problem ?? "Download it and open it in a video player."}</Notice>
       )}
     </div>
-  );
-}
-
-export function Poster({ video, href }: { video: Video; href: string }) {
-  return (
-    <Link href={href} className="group block rounded-md" aria-label={`Watch ${video.project_name}, ${FORMAT_NAME[video.format]} ${videoName(video)}`}>
-      <div className="relative h-44 overflow-hidden rounded-md bg-black">
-        {video.available && <img src={posterUrl(video)} alt="" loading="lazy" className="size-full object-contain" />}
-        <span className="absolute inset-0 grid place-items-center bg-black/0 transition-colors group-hover:bg-black/35">
-          <Play className="size-8 fill-white text-white opacity-0 drop-shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
-        </span>
-        {video.media.duration !== undefined && <span className="absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 text-xs text-white tabular-nums">{clock(video.media.duration)}</span>}
-      </div>
-    </Link>
   );
 }
 

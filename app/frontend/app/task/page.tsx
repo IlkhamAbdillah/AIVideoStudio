@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { AssetDialog } from "@/components/assets";
 import { Confirm, Empty, Facts, Field, Loading, Notice, PageHeader, Panel, Problem, Section } from "@/components/common";
 import { ComputerLoad } from "@/components/load";
+import { PlanSteps } from "@/components/plan";
 import { Status } from "@/components/status";
 import { Elapsed } from "@/components/tasks";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import { Player, videoName } from "@/components/video";
 import { api, query, type LogEntry, type TaskDetail } from "@/lib/api";
-import { bytes, clock, exact, FORMAT_NAME, seconds, TASK_TYPES, time } from "@/lib/format";
+import { bytes, clock, exact, FORMAT_NAME, seconds, taskKind, time } from "@/lib/format";
 import { refresh, useAction, useApi, useLive, type LiveEvent } from "@/lib/hooks";
 
 function TaskPage() {
@@ -35,7 +36,7 @@ function View({ t }: { t: TaskDetail }) {
   return (
     <div className="space-y-8">
       <div>
-        <PageHeader title={`Task ${t.id}: ${TASK_TYPES[t.type]}${t.revision ? ` ${t.revision}` : ""}`} note={<><Link href={`/project?id=${t.project_id}`} className="underline underline-offset-3 hover:text-foreground">{t.project_name}</Link>, {FORMAT_NAME[t.target_format].toLowerCase()}{t.scope === "format" && " only"}{t.scene_ref && `, ${t.scene_ref}`}</>}>
+        <PageHeader title={`Task ${t.id}: ${taskKind(t)}`} note={<><Link href={`/project?id=${t.project_id}`} className="underline underline-offset-3 hover:text-foreground">{t.project_name}</Link>, {FORMAT_NAME[t.target_format].toLowerCase()}{t.scope === "format" && " only"}{t.scene_ref && `, ${t.scene_ref}`}</>}>
           {t.active && <Button variant="outline" disabled={!!busy} onClick={() => setCancelling(true)}>Cancel task</Button>}
           {retryable && t.can_resume && <Button disabled={!!busy} onClick={() => act("resume", "retry", { mode: "resume" }, "Added to the queue")}>Continue</Button>}
           {retryable && <Button variant={t.can_resume ? "outline" : "default"} disabled={!!busy} onClick={() => act("fresh", "retry", { mode: "fresh" }, "Added to the queue")}>{t.can_resume ? "Start over" : "Retry"}</Button>}
@@ -51,7 +52,10 @@ function View({ t }: { t: TaskDetail }) {
       </div>
       {t.error_message && !t.active && <Notice tone="destructive" title={t.error_message}>{t.error_hint}</Notice>}
       {t.status === "needs_input" && <Decision t={t} />}
-      {t.result && <Result t={t} />}
+      {t.planning && t.result && <PlanSummary t={t} />}
+      {t.plan && <PlanSteps plan={t.plan} />}
+      {t.status === "planned" && <Section title="Change the plan"><Reply t={t} label="Send to Claude" hint="Say what should be different. Claude then writes a new plan that takes the place of this one." /></Section>}
+      {!t.planning && t.result && <Result t={t} />}
       {t.videos.length > 0 && (
         <Section title="Videos from this task">
           <ul className="grid items-end gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -63,7 +67,7 @@ function View({ t }: { t: TaskDetail }) {
       <Files t={t} />
       <Log t={t} />
       <Attempts t={t} />
-      {!t.active && t.status !== "needs_input" && !retryable && <Section title="Follow up"><Reply t={t} label="Send to Claude" hint="Continues the same conversation as a new task." /></Section>}
+      {!t.active && t.status !== "needs_input" && t.status !== "planned" && !t.plan?.replaced_by && !retryable && <Section title="Follow up"><Reply t={t} label="Send to Claude" hint="Continues the same conversation as a new task." /></Section>}
       {(t.parent_task_id || t.follow_ups.length > 0) && (
         <p className="text-muted-foreground">
           {t.parent_task_id && <>Continues <Link className="underline" href={`/task?id=${t.parent_task_id}`}>task {t.parent_task_id}</Link>. </>}
@@ -111,6 +115,18 @@ function Decision({ t }: { t: TaskDetail }) {
   );
 }
 
+function PlanSummary({ t }: { t: TaskDetail }) {
+  const questions = t.status === "needs_input" ? [] : t.result!.questions ?? []; // otherwise they are part of the decision
+  return (
+    <Section title="Approach">
+      <Panel className="space-y-3 p-5">
+        <p className="max-w-[80ch] whitespace-pre-wrap">{t.result!.summary}</p>
+        {questions.length > 0 && <div><p className="text-muted-foreground">Open questions. Answer them with “Change the plan”, or start as it is.</p><ul className="mt-1 list-disc space-y-1 pl-5">{questions.map((q, i) => <li key={i}>{q}</li>)}</ul></div>}
+      </Panel>
+    </Section>
+  );
+}
+
 function Result({ t }: { t: TaskDetail }) {
   const r = t.result!;
   return (
@@ -127,9 +143,9 @@ function Result({ t }: { t: TaskDetail }) {
           </div>
           <div>
             <h3 className="mb-2 text-muted-foreground">Consistency check reported by Claude</h3>
-            <p>{r.consistency.checked ? r.consistency.notes || "Done." : "Claude did not compare the output with the rules."}</p>
-            {r.consistency.issues.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5 text-attention">{r.consistency.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-            {r.rules_checked.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Rules applied: {r.rules_checked.map((n) => `${n}${t.rule_versions?.[n] ? ` (version ${t.rule_versions[n]})` : ""}`).join(", ")}</p>}
+            <p>{r.consistency?.checked ? r.consistency.notes || "Done." : "Claude did not compare the output with the rules."}</p>
+            {!!r.consistency?.issues.length && <ul className="mt-2 list-disc space-y-1 pl-5 text-attention">{r.consistency.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+            {!!r.rules_checked?.length && <p className="mt-2 text-xs text-muted-foreground">Rules applied: {r.rules_checked.map((n) => `${n}${t.rule_versions?.[n] ? ` (version ${t.rule_versions[n]})` : ""}`).join(", ")}</p>}
           </div>
         </div>
       </Panel>
@@ -242,7 +258,7 @@ function Attempts({ t }: { t: TaskDetail }) {
               ["Ended as", e.status], ["Exit code", e.exit_code], ["Started", exact(e.started_at)], ["Duration", e.ended_at && clock(seconds(e.started_at, e.ended_at))], ["Model", e.model], ["Claude Code", e.cli_version],
               ["Process", e.pid], ["Session", e.session_id && <code className="font-mono text-xs">{e.session_id}</code>], ["Turns", e.turns],
               ["Tokens", e.usage && Object.entries(e.usage).map(([k, v]) => `${k.replace(/_tokens$/, "").replaceAll("_", " ")} ${v.toLocaleString("en")}`).join(", ")],
-              ["Cost at API prices", e.cost_usd !== null && `$${e.cost_usd.toFixed(3)}`], ["Log file", e.log_file && <code className="font-mono text-xs">{e.log_file}</code>],
+              [e.mode === "resume" ? "Cost of the whole session so far, at API prices" : "Cost at API prices", e.cost_usd !== null && `$${e.cost_usd.toFixed(3)}`], ["Log file", e.log_file && <code className="font-mono text-xs">{e.log_file}</code>],
               ["Command", e.command && <code className="font-mono text-xs">{e.command.join(" ")}</code>], ["Error output", e.stderr && <pre className="max-h-40 overflow-auto font-mono text-xs whitespace-pre-wrap">{e.stderr}</pre>],
             ]} />
           </Panel>

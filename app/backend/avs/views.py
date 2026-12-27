@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import media
+from . import media, plans
 from .models import Approval, Asset, AssetVersion, Project, Revision, Task, TaskExecution, VideoOutput
 from .paths import display_path
 from .runner import FINISHED
@@ -26,6 +26,7 @@ def task(studio: Studio, session: Session, t: Task, *, full: bool = False) -> di
         "error_hint": t.error_hint, "recoverable": t.recoverable, "attempts": t.attempts, "parent_task_id": t.parent_task_id,
         "revision": revision.number if revision else None, "created_at": t.created_at, "started_at": t.started_at, "finished_at": t.finished_at,
         "active": t.status not in FINISHED, "can_resume": bool(t.session_id),
+        "planning": t.planning, "plan_task_id": t.plan_task_id, "plan_step": t.plan_step,
     }  # fmt: skip
     if full:
         root = studio.library.root(project)
@@ -37,6 +38,7 @@ def task(studio: Studio, session: Session, t: Task, *, full: bool = False) -> di
             "approvals": [approval(session, a) for a in session.scalars(select(Approval).where(Approval.task_id == t.id).order_by(Approval.id))],
             "follow_ups": list(session.scalars(select(Task.id).where(Task.parent_task_id == t.id).order_by(Task.id))),
             "revision_detail": revision_view(revision) if revision else None,
+            "plan": plans.view(session, plan) if (plan := t if t.planning else t.plan_task_id and session.get(Task, t.plan_task_id)) else None,
         }  # fmt: skip
     return out
 
@@ -139,6 +141,9 @@ def project(studio: Studio, session: Session, p: Project, *, full: bool = False)
             .order_by(Asset.updated_at.desc()).limit(12)
         )  # fmt: skip
         out["recent_files"] = [asset(a) for a in recent]
+        latest = session.scalar(select(Task).where(Task.project_id == p.id, Task.planning.is_(True)).order_by(Task.id.desc()).limit(1))
+        plan = plans.view(session, latest) if latest and latest.status in ("planned", "completed") else None
+        out["plan"] = plan if plan and plan["next"] else None  # only while steps are left
     return out
 
 
@@ -151,7 +156,7 @@ def overall(formats: list[dict], active: list[Task]) -> str:
     if active:
         return "queued"
     states = [f["status"] for f in formats]
-    for state in ("needs_input", "failed", "in_progress"):
+    for state in ("needs_input", "planned", "failed", "in_progress"):
         if state in states:
             return state
     if states and all(s == "ready" for s in states):

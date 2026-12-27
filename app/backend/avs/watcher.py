@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlalchemy import select
 from watchfiles import watch
 
+from .global_library import NAME as GLOBAL_LIBRARY
 from .library import Library
 from .models import Project
 from .paths import on_wsl, skipped
@@ -49,6 +50,8 @@ class Watcher:
         layout = self.library.layout
         if path.is_relative_to(layout.global_rules):
             return not path.name.startswith(".")
+        if path.is_relative_to(layout.global_library):
+            return not any(p.startswith(".") for p in path.relative_to(layout.global_library).parts)
         try:
             parts = path.relative_to(layout.projects).parts
         except ValueError:
@@ -61,10 +64,14 @@ class Watcher:
             try:
                 self.state = "polling" if self.force_polling else "watching"
                 for changes in watch(
-                    layout.projects, layout.global_rules, watch_filter=self._relevant, stop_event=self.stop_event,
+                    layout.projects, layout.global_rules, layout.global_library, watch_filter=self._relevant, stop_event=self.stop_event,
                     debounce=800, step=100, rust_timeout=1000, force_polling=self.force_polling,
                 ):  # fmt: skip
                     paths = [Path(raw) for _, raw in changes]
+                    shared = {p for p in paths if p.is_relative_to(layout.global_library)}
+                    if shared:
+                        self.library.bus.publish(GLOBAL_LIBRARY)
+                    paths = [p for p in paths if p not in shared]
                     names = {p.relative_to(layout.projects).parts[0] if p.is_relative_to(layout.projects) else "" for p in paths}
                     with self._pending_lock:
                         self._pending |= names

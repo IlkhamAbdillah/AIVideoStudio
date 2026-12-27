@@ -7,10 +7,11 @@ import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AssetGrid } from "@/components/assets";
-import { ProjectChat } from "@/components/chat";
+import { Chats } from "@/components/chat";
 import { Confirm, Empty, Loading, OpenFolder, OpenOutput, PageHeader, Panel, PathLine, Problem, Section } from "@/components/common";
 import { Instruct } from "@/components/instruct";
 import { ProjectForm } from "@/components/project-form";
+import { PlanSteps } from "@/components/plan";
 import { RuleFiles } from "@/components/rules";
 import { Status } from "@/components/status";
 import { TaskList } from "@/components/tasks";
@@ -56,7 +57,7 @@ function Workspace() {
         ))}
       </nav>
       {tab === "overview" && <Overview p={p} />}
-      {tab === "chat" && <ProjectChat key={id} project={p} />}
+      {tab === "chat" && <Chats key={id} project={p} />}
       {tab === "instructions" && <Instructions p={p} />}
       {tab === "rules" && <Rules p={p} />}
       {tab === "scripts" && <Scripts p={p} />}
@@ -72,6 +73,7 @@ function Overview({ p }: { p: Project }) {
   const formats = p.formats.filter((f) => f.enabled);
   return (
     <div className="space-y-8">
+      {p.plan && <PlanSteps plan={p.plan} readOnly={p.stored || p.archived} />}
       {p.active_tasks.length > 0 && <Section title="Claude is working on"><TaskList tasks={p.active_tasks} /></Section>}
       <div className={cn("grid items-start gap-6", formats.length === 2 && "md:grid-cols-[minmax(0,1fr)_17rem]")}>
         {formats.map((f) => (

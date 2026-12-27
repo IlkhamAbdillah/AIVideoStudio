@@ -17,7 +17,13 @@ export type Task = {
   scene_ref: string; status: string; status_detail: string; outcome: string | null; summary: string | null; error_code: string | null;
   error_message: string | null; error_hint: string | null; recoverable: boolean; attempts: number; parent_task_id: number | null; revision: number | null;
   created_at: string; started_at: string | null; finished_at: string | null; active: boolean; can_resume: boolean;
+  planning: boolean; plan_task_id: number | null; plan_step: number | null;
 };
+export type PlanStep = {
+  number: number; title: string; work: string; result: string; load: "light" | "cpu" | "gpu" | "cpu_and_gpu"; load_note: string;
+  task_id: number | null; status: string | null;
+};
+export type Plan = { task_id: number; until: number | null; next: number | null; replaced_by: number | null; steps: PlanStep[] };
 export type Execution = {
   id: number; attempt: number; mode: string; pid: number | null; session_id: string | null; cli_version: string | null; model: string | null;
   command: string[] | null; log_file: string | null; status: string; exit_code: number | null; stderr: string | null;
@@ -25,8 +31,8 @@ export type Execution = {
 };
 export type RuleConflict = { rule_file: string; rule: string; conflict: string; proposed_change: string };
 export type TaskResult = {
-  outcome: string; summary: string; scope?: string; deliverables: string[]; rules_checked: string[]; rule_conflicts: RuleConflict[]; questions?: string[];
-  consistency: { checked: boolean; notes: string; issues: string[] };
+  outcome: string; summary: string; scope?: string; deliverables?: string[]; rules_checked?: string[]; rule_conflicts: RuleConflict[]; questions?: string[];
+  consistency?: { checked: boolean; notes: string; issues: string[] };
 };
 export type FileChange = { path: string; change: "created" | "modified" | "deleted"; size: number | null; asset_id?: number | null };
 export type VideoRef = { id: number; format: FormatKind; version: number };
@@ -40,7 +46,7 @@ export type Approval = {
 };
 export type TaskDetail = Task & {
   result: TaskResult | null; checks: { name: string; ok: boolean; detail: string }[] | null; rule_versions: Record<string, number> | null;
-  outputs: FileChange[]; videos: Video[]; executions: Execution[]; approvals: Approval[]; follow_ups: number[]; revision_detail: Revision | null;
+  outputs: FileChange[]; videos: Video[]; executions: Execution[]; approvals: Approval[]; follow_ups: number[]; revision_detail: Revision | null; plan: Plan | null;
 };
 export type LogEntry = { n: number; at: string; kind: string; text: string; tool?: string; detail?: string; truncated?: number };
 export type Asset = {
@@ -53,7 +59,7 @@ export type AssetDetail = Asset & {
 export type Project = {
   id: number; name: string; description: string; instructions: string; archived: boolean; created_at: string; last_activity: string; status: string;
   formats: ProjectFormat[]; active_tasks: Task[]; queued: number; last_task: Task | null; file_counts: Record<string, number>; folder: Location; output: Location; stored: boolean;
-  recent_files?: Asset[];
+  recent_files?: Asset[]; plan?: Plan | null;
 };
 export type Rule = {
   name: string; path: string; title: string; purpose: string; level: number; level_name: string; content: string; version: number; updated_at: string;
@@ -77,14 +83,18 @@ export type Load = {
   source: "windows" | "linux" | null; partial: boolean; interval: number; window: number; now: number; memory_total: number;
   samples: { at: number; cpu: number; memory: number; gpu?: number | null }[];
 };
+export type Heavy = {
+  total_cores: number;
+  items: { task_id: number; project_name: string; kind: "cpu" | "gpu"; program: string; since: string; cores: number | null }[];
+};
 export type Settings = {
   values: Preferences; folders: Record<string, Location>; output: Location & { default: boolean; problem: string | null }; server: { address: string; login_required: boolean; version: string; remote_access: boolean };
 };
 
-export type ChatHead = { id: number; project_id: number; title: string; updated_at: string; answering: boolean };
+export type ChatHead = { id: number; project_id: number | null; title: string; updated_at: string; answering: boolean };
 export type ChatMessage = {
   id: number; role: "user" | "assistant"; text: string; status: "running" | "done" | "failed" | "cancelled"; error: string | null; error_hint: string | null;
-  activity: string | null; created_at: string;
+  activity: string | null; usage: Record<string, number> | null; cost_usd: number | null; created_at: string;
 };
 export type Chat = ChatHead & { messages: ChatMessage[] };
 

@@ -1,12 +1,13 @@
 "use client";
 
-import { Activity, FolderKanban, HardDrive, Images, LayoutDashboard, ListOrdered, Menu, Plug, ScrollText, Settings, X } from "lucide-react";
+import { Activity, FolderKanban, HardDrive, Images, LibraryBig, LayoutDashboard, ListOrdered, Menu, MessageSquare, Plug, ScrollText, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { Approvals } from "@/components/approvals";
 import { Notice } from "@/components/common";
+import { HeavyWork } from "@/components/heavy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, type Check, type Task } from "@/lib/api";
@@ -15,8 +16,10 @@ import { connectLive, refresh, useAction, useApi, useConnected } from "@/lib/hoo
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/projects", label: "Projects", icon: FolderKanban, also: "/project" },
+  { href: "/chat", label: "Global chat", icon: MessageSquare },
   { href: "/queue", label: "Production queue", icon: ListOrdered, also: "/task" },
   { href: "/assets", label: "Asset library", icon: Images },
+  { href: "/library", label: "Global library", icon: LibraryBig },
   { href: "/rules", label: "Global rules", icon: ScrollText },
   { href: "/activity", label: "Activity logs", icon: Activity },
   { href: "/storage", label: "Storage", icon: HardDrive },
@@ -110,6 +113,7 @@ function Frame({ children }: { children: React.ReactNode }) {
       <main id="main" className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8 md:py-8">
         <SetupProblem />
         <Approvals />
+        <HeavyWork />
         <div>{children}</div>
       </main>
     </div>

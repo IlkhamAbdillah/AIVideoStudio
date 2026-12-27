@@ -11,6 +11,7 @@ const STATES: Record<string, [string, Tone]> = {
   rendering: ["Rendering", "live"],
   validating: ["Validating", "live"],
   completed: ["Completed", "success"],
+  planned: ["Plan ready", "attention"],
   needs_input: ["Needs your decision", "attention"],
   failed: ["Failed", "destructive"],
   cancelled: ["Cancelled", "idle"],

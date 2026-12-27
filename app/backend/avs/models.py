@@ -55,7 +55,7 @@ class ProjectFormat(Base):
     height: Mapped[int]
     fps: Mapped[float]
     target_seconds: Mapped[int | None]
-    # not_started | in_production | ready | needs_input | failed
+    # not_started | planned | in_production | in_progress | ready | needs_input | failed
     status: Mapped[str] = mapped_column(String(20), default="not_started")
     status_task_id: Mapped[int | None]
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
@@ -89,6 +89,10 @@ class Task(Base):
     session_id: Mapped[str | None] = mapped_column(String(60))
     request_key: Mapped[str | None] = mapped_column(String(80), unique=True)
     cancel_requested: Mapped[bool] = mapped_column(default=False)
+    planning: Mapped[bool] = mapped_column(default=False)  # reads and plans, makes nothing; its result holds the plan
+    plan_task_id: Mapped[int | None]  # the planning task this one carries out a step of
+    plan_step: Mapped[int | None]  # from 1
+    plan_until: Mapped[int | None]  # on the planning task: steps up to this one start by themselves
     not_before: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
     started_at: Mapped[datetime | None]
@@ -238,9 +242,10 @@ class Approval(Base):
 class Chat(Base):
     __tablename__ = "chats"
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), index=True)  # NULL = the global chat
     title: Mapped[str] = mapped_column(String(200))
     session_id: Mapped[str | None] = mapped_column(String(60))
+    session_cost: Mapped[float | None]  # what the session had cost after its last complete answer
     created_at: Mapped[datetime] = mapped_column(default=now)
     updated_at: Mapped[datetime] = mapped_column(default=now)
     messages: Mapped[list[ChatMessage]] = relationship(order_by="ChatMessage.id", cascade="all, delete-orphan")
@@ -255,6 +260,8 @@ class ChatMessage(Base):
     status: Mapped[str] = mapped_column(String(10))  # running | done | failed | cancelled
     error: Mapped[str | None] = mapped_column(Text)
     error_hint: Mapped[str | None] = mapped_column(Text)
+    usage: Mapped[dict | None]  # tokens, as Claude Code reports them at the end of an answer
+    cost_usd: Mapped[float | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
 
 

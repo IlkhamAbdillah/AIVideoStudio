@@ -90,7 +90,7 @@ class TaskSandbox:
         state = home / ".claude.json"
         read = [
             *SYSTEM, *(str(home / t) for t in HOME_TOOLS), str(Path(claude).resolve().parent), str(Path(claude).parent),
-            str(AGENT_TOOLS), str(self.project_dir), str(self.layout.global_rules), *self.extra,
+            str(AGENT_TOOLS), str(self.project_dir), str(self.layout.global_rules), str(self.layout.global_library), *self.extra,
         ]  # fmt: skip
         if node := shutil.which("node"):
             read.append(str(Path(node).resolve().parents[1]))

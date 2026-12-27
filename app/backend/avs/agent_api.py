@@ -48,7 +48,9 @@ Run = Annotated[Running, Depends(current)]
 @router.post("/authorize")
 def authorize(call: ToolCall, run: Run, request: Request) -> dict:
     studio = request.app.state.studio
-    if call.tool == "Bash":
+    if run.planning and call.tool == "Bash":
+        detail, decision = str(call.input.get("command", "")), policy.Decision("deny", "This task only plans. Commands run when the user starts a step.")
+    elif call.tool == "Bash":
         detail = str(call.input.get("command", ""))
         decision = policy.judge_command(detail, run.policy)
     elif call.tool in ("Read", "Edit", "Write"):
@@ -251,8 +253,10 @@ def sound_copy(body: SoundCopy, run: Run, request: Request) -> dict:
 
 @router.post("/image/generate")
 def image_generate(body: ImageIn, run: Run, request: Request) -> dict:
-    provider = request.app.state.studio.registry.first(ImageProvider)
-    return produce(run, body.out, {".png", ".jpg", ".webp"}, lambda target: provider.generate(request=body.request, target=target))
+    studio: Studio = request.app.state.studio
+    provider = studio.registry.first(ImageProvider)
+    with studio.heavy.program(run, f"{provider.title} makes {Path(body.out).name}"):
+        return produce(run, body.out, {".png", ".jpg", ".webp"}, lambda target: provider.generate(request=body.request, target=target))
 
 
 def _gone(request: Request) -> bool:
@@ -340,8 +344,9 @@ def _run_blender(studio: Studio, run: Running, tool: Blender, body: BlenderIn, d
     out = _writable(run, body.out)
     before = scan(out)
     log = run.sandbox.control / f"blender-{os.urandom(6).hex()}.log"
-    printed = tool.execute(script=script, project=run.project_dir, out=out, blend=blend, values=body.values, log=log, stopped=ended,
-                           threads=len(cpus_for(studio.preferences().cpu_percent)))  # fmt: skip
+    with studio.heavy.program(run, f"Blender runs {Path(body.script).name}"):
+        printed = tool.execute(script=script, project=run.project_dir, out=out, blend=blend, values=body.values, log=log, stopped=ended,
+                               threads=len(cpus_for(studio.preferences().cpu_percent)))  # fmt: skip
     files = sorted(name for name, facts in scan(out).items() if before.get(name) != facts)
     if not files:
         raise StudioError("no_output", "Blender ended without writing a file to the output folder.", status=502, details=printed[-4000:])

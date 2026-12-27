@@ -2,6 +2,29 @@
 
 Settings, external tools, storage, backup and problem solving. For a first start, see the [README](../README.md).
 
+## Plan first, then make
+
+A request with the kind of work **New production** always starts with a plan. Claude reads the rules, files and libraries, but it has no tools for writing or running commands yet. The task then shows **Plan ready**, and nothing is made until you start a step. Revisions and general instructions run at once, without a plan.
+
+- **Start step 1** carries out one step. **Run up to step 4** carries out all steps up to that one, one after the other.
+- You find the open plan on the overview of the project and on the page of each of its tasks. The project shows it until every step is done.
+- A step that fails, is cancelled or needs your decision holds back the later ones. After your answer the series goes on; after a cancellation you start it again.
+- **Stop after this step** lets the running step finish and starts no more.
+- **Change the plan** on the task page: say what should be different, and a new plan takes the place of the old one. This is possible until the first step has started. Later, give changes as a new instruction or as an answer to a step.
+- A step that Claude expects to work the CPU or GPU hard is marked, with the reason. This is Claude's estimate; the warning described [below](#warning-during-heavy-work) is measured.
+
+## Global library
+
+**Global library** in the main menu holds material for all projects: characters, places, styles, sounds, or folders of your own. It is the folder `global_library/`, which you may also fill yourself.
+
+- Make one folder for each character, with pictures and a short text about what must never change.
+- **Copy reference** gives you the name for a rule, for example `global_library/characters/budi/`. Write it in a global rule, a project rule or an instruction: "The presenter is always `global_library/characters/budi/`."
+- **Music and sound effects are collected.** When a task ends, the app copies new audio from `assets/music/` and `assets/sfx/` of the project to `global_library/audio/`, with names such as `music_<project>_<name>.wav`. Claude looks there before it makes a new sound. The same sound is never added twice, and one that you removed does not come back while it is in the trash. Narration and finished mixes stay in the project. After a failed or cancelled task nothing is copied until it is continued and ends well.
+- Every task and chat gets the list of entries and can read them. None can change them. Claude copies what it uses into the project, so a finished project does not change when you edit the library.
+- Drag a file or folder onto another folder to move it, or onto a name in the path at the top to move it up. You can also drop files from Windows Explorer on the page or on a folder.
+- Moving changes the reference. If a rule still uses the old one, the app names the rule file, and you change it there.
+- Adding or moving a file never replaces another one. Removed entries go to `global_library/.trash`, which nothing empties.
+
 ## Tasks that need you
 
 A task can stop and ask you:
@@ -28,6 +51,15 @@ Linux programs are not put on the graphics card under WSL. This has crashed a co
 
 The production queue and the page of a running task show the CPU, GPU and RAM use of the last five minutes. Under WSL these are the numbers of Windows, as in Task Manager, so Blender on Windows is included. GPU is the busiest part of the graphics card, for example 3D or video. It is not shown on Linux without Windows. The app measures only while a task runs or a page with the graphs is open, and stores nothing.
 
+### Warning during heavy work
+
+While a task works the computer hard, every page shows a notice with the task, the program and the time since it began. The start and the end are also in the log of the task and in the activity list.
+
+- **Processor:** the task and the programs it started use more than 60% of the cores that tasks may use, for about six seconds. The notice goes when it has been calmer for ten seconds. With several tasks at once, each is measured by itself.
+- **Graphics card:** Blender or ComfyUI is running for a task. The use of the card cannot be measured for each program, so look at the graphs for the numbers.
+
+### Continue or start over
+
 After a failure or cancellation, **Continue** resumes the same Claude session. **Start over** begins a new one with the files as they are.
 
 Tasks use your Claude account. In **Settings** you can choose the model and effort, and limit cost, time and the number of parallel tasks.
@@ -40,8 +72,14 @@ Each project can have several chats. For every message, Claude receives the curr
 - It also works while a task is running. An answer may take up to 15 minutes, and you can stop it.
 - Chats use the limits of your Claude account, with the model, effort and spending limit from **Settings**. The spending limit counts for each answer.
 - A task does not see the chat. Put everything it needs into the instruction.
-- Ask for rules, and each one gets a button that saves it in the right rule file of the project. **Add to** puts it at the end. **Replace** exchanges the whole file, after a question. The earlier text stays available as a version under **Rules**. Global rules have no button.
+- Ask for rules, and each one gets a button that saves it in the right rule file of the project. **Add to** puts it at the end. **Replace** exchanges the whole file, after a question. The earlier text stays available as a version under **Rules**. Global rules have no button in the chat of a project.
+- Under each answer you see the tokens Claude Code reported for it, and below the message field the sum for the chat. "Read" is everything Claude received: rules, the earlier conversation, files and your message, for each step of the answer. So it grows with the length of a chat; the part from the cache costs much less. The price is what the API would charge, not what a subscription costs you. An answer that you stop has no report and is not counted.
 - Claude Code removes old sessions after some time. The chat then continues with the latest part of its saved text.
+
+**Global chat** in the main menu belongs to no project. Claude receives the global rules and the names, formats and descriptions of your projects there, but it cannot read project files. It has the same limits as a project chat.
+
+- An idea that is ready gets the button **Use as new project**. It opens the form for a new project, where you can change everything before you create it.
+- A global rule gets **Add to** or **Replace**, as in a project. It then applies to every project, from the next task on. Earlier versions stay available under **Global rules**.
 
 ## Configuration
 
@@ -100,7 +138,7 @@ Windows programs are not covered by the isolation, so a Blender script can reach
 
 You may add or change project files yourself; the app notices. Deleting a project moves its folder to `projects/.trash` (for a stored project, to `.trash` beside it). Nothing empties that folder.
 
-**Backup:** the daily backup covers the database only. To save everything, stop the app and copy these folders. **Restore:** stop the app, copy a file from `database/backups/` over `database/studio.db`, delete `studio.db-wal` and `studio.db-shm`, and start.
+**Backup:** the daily backup covers the database only, not your projects, rules or the global library. To save everything, stop the app and copy these folders. **Restore:** stop the app, copy a file from `database/backups/` over `database/studio.db`, delete `studio.db-wal` and `studio.db-shm`, and start.
 
 ## Security
 

@@ -36,3 +36,5 @@ export const TASK_TYPES: Record<string, string> = {
   video_revision: "Full video revision",
   general: "General instruction",
 };
+export const taskKind = (t: { type: string; revision: number | null; planning: boolean; plan_step: number | null }) =>
+  t.planning ? "Plan for a new production" : t.plan_step ? `Production, step ${t.plan_step}` : `${TASK_TYPES[t.type]}${t.revision ? ` ${t.revision}` : ""}`;

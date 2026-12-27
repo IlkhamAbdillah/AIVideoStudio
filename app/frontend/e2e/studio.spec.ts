@@ -61,6 +61,85 @@ test("project, production, both videos, revision and earlier versions", async ({
   await expect(page.getByText("Revision 1: Full video revision")).toBeVisible();
 });
 
+test("a new production is planned first, and its steps start on request", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Planned", ["long"]);
+  await page.goto(`/project?id=${p.id}&tab=instructions`);
+  await page.getByLabel("What should Claude do?").fill("Script [[write scripts/a.md|one]] --- Render on the graphics card [[write work/b.md|two]] --- Finish [[write work/c.md|three]]");
+  await expect(page.getByText("Claude first writes a plan in steps")).toBeVisible();
+  await page.getByRole("button", { name: "Send to Claude" }).click();
+  await expect(page.getByRole("status").getByText("Plan ready")).toBeVisible();
+  await expect(page.getByRole("listitem", { name: "Step 2" })).toContainText("Heavy on the GPU: Blender renders 100 frames.");
+  await page.screenshot({ path: "test-results/plan.png", fullPage: true });
+  await page.getByRole("button", { name: "Start step 1" }).click();
+  await expect(page.getByRole("heading", { name: /^Task \d+: Production, step 1/ })).toBeVisible();
+  await expect(page.getByText("1 of 3 steps done")).toBeVisible();
+  await page.goto(`/project?id=${p.id}`);
+  await page.getByRole("button", { name: "Run up to step 3" }).click();
+  await expect(page.getByText("3 of 3 steps done")).toBeVisible({ timeout: 20_000 });
+  await page.goto(`/project?id=${p.id}`);
+  await expect(page.getByRole("heading", { name: "Recent files" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Plan", exact: true })).toHaveCount(0);
+});
+
+test("the global library holds characters that rules can name", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Global library" }).click();
+  await page.getByRole("button", { name: /^characters/ }).click();
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("budi");
+  await page.getByRole("dialog").getByRole("button", { name: "Create folder" }).click();
+  await expect(page.getByTitle("global_library/characters/budi/")).toBeVisible();
+  await expect(page.getByText("This folder is empty.")).toBeVisible();
+  await page.getByLabel("Files to add").setInputFiles({ name: "about.md", mimeType: "text/markdown", buffer: Buffer.from("Budi wears a red cap.") });
+  await page.getByRole("button", { name: /^about.md/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("Budi wears a red cap.");
+  await expect(page.getByTitle("global_library/characters/budi/about.md")).toBeVisible();
+  await page.screenshot({ path: "test-results/library.png" });
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("This folder is empty.")).toBeVisible();
+});
+
+test("entries of the global library are dragged into folders", async ({ page }) => {
+  await signIn(page);
+  await call(page, "POST", "/library/folders", { path: "drag/inner" });
+  await page.goto("/library");
+  await page.getByRole("button", { name: /^drag/ }).click();
+  await expect(page.getByTitle("global_library/drag/")).toBeVisible();
+  await page.getByLabel("Files to add").setInputFiles({ name: "note.md", mimeType: "text/markdown", buffer: Buffer.from("Hello") });
+  const file = page.getByRole("button", { name: /^note.md/ });
+  await file.dragTo(page.getByRole("button", { name: /^inner/ }));
+  await expect(page.getByText("Moved to drag/inner")).toBeVisible();
+  await expect(file).toHaveCount(0);
+  await page.getByRole("button", { name: /^inner/ }).click();
+  await expect(page.getByTitle("global_library/drag/inner/")).toBeVisible();
+  await file.dragTo(page.getByRole("navigation", { name: "Folder" }).getByRole("button", { name: "drag" }));
+  await expect(page.getByText("This folder is empty.")).toBeVisible();
+
+  // A file from the computer, dropped on the page.
+  const data = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["Dropped"], "dropped.md", { type: "text/markdown" }));
+    return transfer;
+  });
+  const area = page.getByText("This folder is empty.");
+  await area.dispatchEvent("dragover", { dataTransfer: data });
+  await area.dispatchEvent("drop", { dataTransfer: data });
+  await expect(page.getByRole("button", { name: /^dropped.md/ })).toBeVisible();
+});
+
+test("heavy work is announced on every page", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Heavy");
+  await page.route("**/api/heavy", (route) => route.fulfill({ json: { total_cores: 16, items: [{ task_id: 1, project_name: "Heavy", kind: "cpu", program: "ffmpeg", since: new Date(Date.now() - 65_000).toISOString(), cores: 7.6 }] } }));
+  for (const url of ["/", `/project?id=${p.id}`]) {
+    await page.goto(url);
+    await expect(page.getByRole("status", { name: "Heavy work" })).toContainText(/The processor is working hard.*ffmpeg uses about 8 of 16 cores\. Since .+ \(1:\d\d\)/);
+  }
+  await page.screenshot({ path: "test-results/heavy.png" });
+});
+
 test("a running task shows live progress and can be cancelled and continued", async ({ page }) => {
   await signIn(page);
   const p = await project(page, "Cancel me");
@@ -196,6 +275,37 @@ test("rules from the chat are saved with a button", async ({ page }) => {
   expect(files.find((f) => f.name === "VISUAL_STYLE.md")!.content).toBe("# Visual style\n\n- Blocky toys.\n");
 });
 
+test("the global chat turns ideas into projects and changes global rules", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Global chat" }).click();
+  await expect(page.getByRole("heading", { name: "What should the next video be?" })).toBeVisible();
+  await page.getByLabel("Message").fill("[[say An idea and two rules:\n\n```project\nWhy ice floats\nFor children, with a glass of water.\n```\n\n```rule:AUDIO_GUIDELINES.md\n- No kazoo.\n```\n\n```rule-replace:CHARACTER_CONSISTENCY.md\n# Character consistency\n\n- Hats stay on.\n```]]");
+  await page.getByRole("button", { name: "Send" }).click();
+  const added = page.getByRole("group", { name: "Rule for Audio guidelines" });
+  await added.getByRole("button", { name: "Add to Audio guidelines" }).click();
+  await expect(added.getByText("In the global rules")).toBeVisible();
+  const replaced = page.getByRole("group", { name: "Rule for Character consistency" });
+  await replaced.getByRole("button", { name: "Replace Character consistency" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Replace" }).click();
+  await expect(replaced.getByText("In the global rules")).toBeVisible();
+  await expect(page.getByText("This chat: 10 tokens read, 5 written, $0.010 at API prices")).toBeVisible();
+  await page.screenshot({ path: "test-results/global-chat.png", fullPage: true });
+  const { rules } = await call<{ rules: { name: string; content: string }[] }>(page, "GET", "/rules/global");
+  expect(rules.find((r) => r.name === "AUDIO_GUIDELINES.md")!.content).toMatch(/Narration comes first[^]+\n\n- No kazoo\.\n$/);
+  expect(rules.find((r) => r.name === "CHARACTER_CONSISTENCY.md")!.content).toBe("# Character consistency\n\n- Hats stay on.\n");
+  await page.getByRole("button", { name: "Use as new project" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Why ice floats");
+  await expect(dialog.getByLabel("Description")).toHaveValue("For children, with a glass of water.");
+  await expect(dialog.getByRole("checkbox", { name: /Long-form/ })).toBeChecked();
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Why ice floats" })).toBeVisible();
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("heading", { name: "What should the next video be?" })).toBeVisible();
+});
+
 test("cleaning up deletes the chosen group only", async ({ page }) => {
   await signIn(page);
   const p = await project(page, "Clean me");
@@ -290,7 +400,7 @@ test("every page opens without errors, on a computer and on a phone", async ({ p
   await signIn(page);
   for (const width of [1360, 390]) {
     await page.setViewportSize({ width, height: 850 });
-    for (const [url, title] of [["/", "Dashboard"], ["/projects", "Projects"], ["/queue", "Production queue"], ["/assets", "Asset library"], ["/rules", "Global rules"], ["/activity", "Activity logs"], ["/storage", "Storage"], ["/integrations", "Integrations"], ["/settings", "Settings"]]) {
+    for (const [url, title] of [["/", "Dashboard"], ["/projects", "Projects"], ["/chat", "Global chat"], ["/queue", "Production queue"], ["/assets", "Asset library"], ["/library", "Global library"], ["/rules", "Global rules"], ["/activity", "Activity logs"], ["/storage", "Storage"], ["/integrations", "Integrations"], ["/settings", "Settings"]]) {
       await page.goto(url);
       await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
       await expect(page.getByRole("status", { name: "Loading" })).toHaveCount(0);

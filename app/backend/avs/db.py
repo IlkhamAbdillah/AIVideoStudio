@@ -73,9 +73,19 @@ class Database:
         if current is not None:
             self.backup("before-migration")
         with self._write.connect() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
-            connection.commit()
+            # SQLite changes a column by building the table again. Dropping the old table must not count as deleting its
+            # rows. The setting only takes effect outside a transaction, so it goes to the driver before one begins.
+            driver = connection.connection.driver_connection
+            driver.execute("PRAGMA foreign_keys=OFF")
+            try:
+                config.attributes["connection"] = connection
+                command.upgrade(config, "head")
+                if broken := connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+                    raise RuntimeError(f"the migration would leave {len(broken)} rows without their parent")
+                connection.commit()
+            finally:
+                connection.rollback()
+                driver.execute("PRAGMA foreign_keys=ON")
         log.info("database migrated from %s to %s", current, head)
 
     def revision(self) -> str | None:

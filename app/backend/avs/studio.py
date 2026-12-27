@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import rules
+from . import global_library, plans, rules
 from .activity import record
 from .adapters.registry import Registry
 from .chat import Chats
@@ -23,6 +23,7 @@ from .db import Database
 from .errors import StudioError, conflict, invalid, not_found
 from .events import EventBus
 from .exporter import Exporter, check_output_dir
+from .heavy import HeavyWork
 from .library import Library
 from .load import LoadMonitor
 from .models import Approval, AppSetting, Asset, AssetVersion, Project, ProjectFormat, Revision, Task, VideoOutput, now
@@ -57,6 +58,8 @@ class Studio:
         self.chats = Chats(self.runner, self.storage.require_workspace)
         self.storage.chatting = self.chats.busy
         self.load = LoadMonitor(lambda: bool(self.runner.running))
+        self.heavy = HeavyWork(self.runner, self.db, self.bus)
+        self.runner.on_completed = self._continue_plan
         self.watcher = Watcher(self.library, env.force_polling)
         self._backup_stop = threading.Event()
 
@@ -78,6 +81,7 @@ class Studio:
         self.watcher.start()
         self.exporter.start()
         self.load.start()
+        self.heavy.start()
         threading.Thread(target=self._daily_backup, name="backup", daemon=True).start()
 
     def stop(self) -> None:
@@ -89,6 +93,7 @@ class Studio:
         self.watcher.stop()
         self.exporter.stop()
         self.load.stop()
+        self.heavy.stop()
         self.db.dispose()
         self._single.close()
 
@@ -265,6 +270,7 @@ class Studio:
             task = Task(
                 project_id=project_id, type=data.type, instruction=data.instruction, target_format=data.target_format,
                 scope=data.scope, scene_ref=data.scene_ref, request_key=data.request_key,
+                planning=data.type == "production",  # always: the user sees a plan before anything is made
             )  # fmt: skip
             self._add_task(session, project, task, data.affected_files)
         self._queued(task)
@@ -306,10 +312,14 @@ class Studio:
             if task.status not in ("failed", "cancelled"):
                 raise conflict("Only failed or cancelled tasks can be retried.")
             self.storage.require_workspace(self.project(session, task.project_id))
-            task.status, task.status_detail, task.cancel_requested, task.finished_at = "queued", "", False, None
-            task.next_mode = "resume" if mode == "resume" and task.session_id else "fresh"
-            record(session, "task", f"Task {task.id} queued again ({task.next_mode}).", project_id=task.project_id, task_id=task.id)
+            self._requeue(session, task, mode)
         self._queued(task)
+
+    @staticmethod
+    def _requeue(session: Session, task: Task, mode: str) -> None:
+        task.status, task.status_detail, task.cancel_requested, task.finished_at = "queued", "", False, None
+        task.next_mode = "resume" if mode == "resume" and task.session_id else "fresh"
+        record(session, "task", f"Task {task.id} queued again ({task.next_mode}).", project_id=task.project_id, task_id=task.id)
 
     def reply(self, task_id: int, message: str, request_key: str | None) -> int:
         """Answer a finished task. A new task continues the same Claude session."""
@@ -323,15 +333,60 @@ class Studio:
             if project.archived_at:
                 raise conflict("This project is archived.")
             # An answer continues the open work. A message after completed work is a new, general request.
-            kind = "general" if parent.status == "completed" else parent.type
+            still_open = parent.status != "completed"
+            kind = parent.type if still_open else "general"
             task = Task(
                 project_id=project.id, type=kind, instruction=message, target_format=parent.target_format, scope=parent.scope,
                 scene_ref=parent.scene_ref, parent_task_id=parent.id, session_id=parent.session_id, request_key=request_key,
-                next_mode="resume" if parent.session_id else "fresh",
+                next_mode="resume" if parent.session_id else "fresh", planning=still_open and parent.planning,
+                plan_task_id=parent.plan_task_id if still_open else None, plan_step=parent.plan_step if still_open else None,
             )  # fmt: skip
+            if parent.status == "planned":
+                parent.status = "completed"  # the new plan takes its place
             self._add_task(session, project, task, [])
         self._queued(task)
         return task.id
+
+    # ---- plans ----
+
+    def start_plan(self, task_id: int, until: int) -> int:
+        """Starts the next step of a plan, and lets the ones up to `until` follow. Returns the task of the step."""
+        with self.db.write() as session:
+            plan = self.task(session, task_id)
+            number = plans.require_startable(session, plan, until)
+            project = self.project(session, plan.project_id)
+            if project.archived_at:
+                raise conflict("This project is archived.", "Restore it before giving new instructions.")
+            task = plans.task_of(session, plan, number)
+            if task and task.status == "needs_input":
+                raise conflict(f"Step {number} needs your decision first.", f"Answer it in task {task.id}.")
+            plan.plan_until, plan.status = until, "completed"
+            if task is None:
+                task = plans.step_task(session, plan, number)
+                self._add_task(session, project, task, [])
+            elif task.status in FINISHED:  # failed or cancelled
+                self.storage.require_workspace(project)
+                self._requeue(session, task, "resume")
+        self._queued(task)
+        self.bus.publish("task", task_id=plan.id, project_id=plan.project_id, status=plan.status)
+        return task.id
+
+    def stop_plan(self, task_id: int) -> None:
+        """The running step goes on; the ones after it wait for the user."""
+        with self.db.write() as session:
+            plan = self.task(session, task_id)
+            plan.plan_until = None
+        self.bus.publish("task", task_id=plan.id, project_id=plan.project_id, status=plan.status)
+
+    def _continue_plan(self, session: Session, task: Task) -> None:
+        """Called inside the write that completes `task`."""
+        plan = session.get(Task, task.plan_task_id) if task.plan_task_id else None
+        if plan is None or not plan.plan_until or task.plan_step >= plan.plan_until:
+            return
+        project = session.get(Project, task.project_id)
+        if project.archived_at or project.deleted_at or plans.next_step(session, plan) != task.plan_step + 1:
+            return
+        self._add_task(session, project, plans.step_task(session, plan, task.plan_step + 1), [])
 
     def decide(self, approval_id: int, approve: bool) -> None:
         with self.db.write() as session:
@@ -352,6 +407,15 @@ class Studio:
         """(temporary path, final path) for an upload. Existing files are never replaced."""
         if not folder.startswith(("references/", "assets/")) and folder not in ("references", "assets"):
             raise invalid("Files can be added to references and assets.")
+        return self._new_file(root, folder, name)
+
+    def save_shared_upload(self, folder: str, name: str) -> tuple[Path, Path]:
+        """The same for a file of the global library."""
+        global_library.locate(self.layout, folder)
+        return self._new_file(self.layout.global_library, folder, name)
+
+    @staticmethod
+    def _new_file(root: Path, folder: str, name: str) -> tuple[Path, Path]:
         if "/" in name or name.startswith(".") or not name.strip() or len(name.encode()) > 200:
             raise invalid("That file name cannot be used.")
         parent = inside(root, folder)

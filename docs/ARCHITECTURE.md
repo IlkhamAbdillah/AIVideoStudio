@@ -19,7 +19,10 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 | `runner.py` | Queue, locks, processes, live status, cancel, retry, recovery after a crash |
 | `turns.py` | With automatic approval, decides which program may start next |
 | `load.py` | CPU, GPU and RAM use, from Windows under WSL |
-| `chat.py` | Conversations about a project: read-only, outside the queue |
+| `plans.py` | The plan of a new production, and which step comes next |
+| `global_library.py` | The folder with material for all projects |
+| `heavy.py` | Tells when a task uses the processor or graphics card heavily |
+| `chat.py` | Conversations about a project, and the global chat: read-only, outside the queue |
 | `claude_cli.py` | The only place that knows Claude Code's options and output |
 | `context.py` | What Claude receives: rules in the system prompt, the request as the prompt |
 | `validation.py` | Checks results without relying on Claude's word |
@@ -48,7 +51,13 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **Automatic approval is a queue.** A request is approved when its turn comes. A command holds its turn until Claude Code reports its result, a Blender run until Blender ends. A Blender run does not wait for a command of its own task, because that command may have started it.
 - **A Blender run ends with the command that asked for it,** so a command that reached its time limit leaves no render behind.
 - **A stored project is frozen.** On a Windows drive there are no reliable permissions, times or notifications, so it is only read there. A move copies, reads back, compares, renames, updates the database and then deletes the original. A journal in `task_data/moves` lets the next start finish or undo an interrupted move.
+- **A new production is planned by a task of its own.** It has reading tools only and a sandbox without a writable project folder. Its result holds the steps. Each step is a normal task that continues the Claude session of the one before and gets the whole plan in its prompt.
+- **Only the next step of a plan is ever queued.** It is created in the same write that completes the step before (`Studio._continue_plan`), so a failure, question or cancellation needs no clean-up, and a restart loses nothing.
+- **The global library has no database records.** It is read from the disk each time. Tasks and chats get its path and file list in the system prompt, and read access from the sandbox. Tools outside the sandbox accept project files only, so Claude copies what it needs into the project. Tasks cannot write there: the app itself copies new music and effects after a task, judged by their content, before the next step of a plan can start.
+- **Heavy work is measured per task for the processor,** from the time used by the process tree of the task. The graphics card has no such numbers under WSL, so the app reports the runs of Blender and ComfyUI, which it starts itself.
 - **A chat is not a task.** It gets only reading tools, its own hook route with its own token, and a sandbox without a writable project folder. It takes no lock. Moving, cleaning and deleting a project wait until its answer has ended.
+- **The global chat is a chat without a project** (`project_id` is NULL). It runs in the folder of the global rules, which is read-only for it, and gets the list of projects in its prompt instead of their files.
+- **Tokens come from the event that ends an answer.** A stopped answer has none, and nothing is estimated. Claude Code reports the tokens of one run but the cost of the whole session, so `chats.session_cost` keeps the last total and an answer costs the difference.
 - **Clean-up needs the digest of the list the user saw,** so files that appeared later are not deleted.
 - **Lock order.** Code may take the runner's lock inside a database write, so never open a database write while holding the runner's lock.
 

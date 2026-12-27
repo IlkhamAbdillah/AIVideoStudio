@@ -15,7 +15,7 @@ from avs.models import Task
 def test_vertical_slice(app):
     """Create project, submit task, run Claude, generate a file, detect it, show it."""
     project = app.project()
-    task = app.run(project, "Please [[write scripts/intro.md|# Hello]]", type="production")
+    task = app.run(project, "Please [[write scripts/intro.md|# Hello]]", type="general")
     assert task["status"] == "completed", task
     assert [(o["path"], o["change"]) for o in task["outputs"]] == [("scripts/intro.md", "created")]
     files = app.get(f"/projects/{project['id']}/assets", params={"path": "scripts"})["files"]

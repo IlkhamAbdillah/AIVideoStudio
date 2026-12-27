@@ -1,15 +1,18 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { cn } from "cn";
 import { Field } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import type { FormatKind, FormatSettings } from "@/lib/api";
+import { api, type FormatKind, type FormatSettings, type Project } from "@/lib/api";
 import { FORMAT_NAME } from "@/lib/format";
+import { refresh, useAction } from "@/lib/hooks";
 
 export type ProjectValues = { name: string; description: string; instructions: string; formats: FormatSettings[] };
 const SIZES: Record<FormatKind, [number, number][]> = {
@@ -20,6 +23,26 @@ const DEFAULTS: FormatSettings[] = [
   { kind: "long", enabled: true, width: 1920, height: 1080, fps: 30, target_seconds: null },
   { kind: "short", enabled: false, width: 1080, height: 1920, fps: 30, target_seconds: null },
 ];
+
+/** The form for a new project, empty or with the text of an idea. */
+export function NewProject({ open, onOpenChange, idea }: { open: boolean; onOpenChange: (open: boolean) => void; idea?: { name: string; description: string } }) {
+  const router = useRouter();
+  const { busy, run } = useAction();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader><DialogTitle>New project</DialogTitle></DialogHeader>
+        <ProjectForm
+          action="Create project" busy={!!busy} initial={idea && { ...idea, instructions: "", formats: DEFAULTS }}
+          onSubmit={async (values) => {
+            const project = await run("create", () => api<Project>("/projects", { body: { ...values, formats: values.formats.filter((f) => f.enabled) } }));
+            if (project) { await refresh("/projects", "/overview"); router.push(`/project?id=${project.id}&tab=instructions`); }
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function ProjectForm({ initial, action, busy, onSubmit }: { initial?: ProjectValues; action: string; busy: boolean; onSubmit: (values: ProjectValues) => void }) {
   const [values, setValues] = useState<ProjectValues>(() => ({

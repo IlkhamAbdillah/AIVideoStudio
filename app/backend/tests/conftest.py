@@ -87,7 +87,7 @@ class App:
     def task(self, project: dict, instruction: str, target="both", status=201, **fields) -> dict:
         return self.post(f"/projects/{project['id']}/tasks", {"instruction": instruction, "target_format": target, **fields}, status)
 
-    def wait(self, task: dict | int, states=("completed", "failed", "cancelled", "needs_input"), timeout=40) -> dict:
+    def wait(self, task: dict | int, states=("completed", "planned", "failed", "cancelled", "needs_input"), timeout=40) -> dict:
         number = task if isinstance(task, int) else task["id"]
         return self.until(lambda: (t := self.get(f"/tasks/{number}"))["status"] in states and t, timeout, f"task {number} in {states}")
 

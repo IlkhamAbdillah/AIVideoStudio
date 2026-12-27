@@ -24,10 +24,10 @@ from pathlib import Path
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from . import context, rules, validation
+from . import context, global_library, plans, rules, validation
 from .activity import record
 from .adapters.registry import Registry
-from .claude_cli import INSTALL_HINT, LOGIN_HINT, TOOLS, WEB_TOOLS, ClaudeCli, CliInfo, classify_failure, phase_of, result_text
+from .claude_cli import INSTALL_HINT, LOGIN_HINT, READ_TOOLS, TOOLS, WEB_TOOLS, ClaudeCli, CliInfo, classify_failure, phase_of, result_text, token_usage
 from .config import Env, Layout, Preferences
 from .db import Database
 from .errors import StudioError
@@ -53,7 +53,7 @@ from .turns import Turns
 
 log = logging.getLogger("avs.runner")
 ACTIVE = ("preparing", "running", "waiting_tool", "waiting_approval", "producing", "rendering", "validating")
-FINISHED = ("completed", "needs_input", "failed", "cancelled")
+FINISHED = ("completed", "planned", "needs_input", "failed", "cancelled")
 KILL_AFTER = 10
 
 
@@ -74,6 +74,7 @@ class Running:
     task_id: int
     project_id: int
     locks: frozenset[str]
+    planning: bool = False
     token: str = field(default_factory=lambda: "avs_" + secrets.token_urlsafe(32))
     process: subprocess.Popen | None = None
     execution_id: int | None = None
@@ -140,6 +141,8 @@ class Runner:
         # Task ids repeat between installations, so the process marker also names this data folder.
         self._installation = hashlib.sha256(str(layout.root.resolve()).encode()).hexdigest()[:12]
         library.owner_of = self.owner_of
+        # Set by the studio: starts the next step of a plan, in the same write that completes this one.
+        self.on_completed: Callable[[Session, Task], None] = lambda session, task: None
 
     # ---- lifecycle ----
 
@@ -227,7 +230,7 @@ class Runner:
             busy |= locks
             if blocked:
                 continue
-            run = Running(task.id, task.project_id, locks)
+            run = Running(task.id, task.project_id, locks, task.planning)
             thread = threading.Thread(target=self._run, args=(run,), name=f"task-{task.id}", daemon=True)
             with self._lock:  # before the claim, so that a cancellation always finds the run
                 self.running[task.id], self._threads[task.id] = run, thread
@@ -276,6 +279,8 @@ class Runner:
             if task.status in FINISHED:
                 raise StudioError("not_running", "This task has already ended.", status=409)
             task.cancel_requested = True
+            if task.plan_task_id:
+                session.get(Task, task.plan_task_id).plan_until = None  # the later steps wait for the user again
             if task.status == "queued":
                 task.status, task.finished_at = "cancelled", now()
                 record(session, "task", f"Task {task.id} cancelled before it started.", project_id=task.project_id, task_id=task.id)
@@ -356,7 +361,7 @@ class Runner:
                 raise Failure("folder_missing", f"The project folder {run.project_dir} does not exist.", "Restore the folder, then retry.")
             current_rules = rules.for_task(session, self.layout, project)
             task.rule_versions = {item.name: version.number for item, version in current_rules}
-            run.writable = writable_dirs(run.project_dir, task.target_format, task.scope)
+            run.writable = [] if run.planning else writable_dirs(run.project_dir, task.target_format, task.scope)
             resume = task.session_id if task.next_mode == "resume" and task.session_id else None
             attempt, mode, target, scope = task.attempts, "resume" if resume else "fresh", task.target_format, task.scope
             prompt = self._prompt(session, project, task, resume)
@@ -366,13 +371,15 @@ class Runner:
 
         folder = self.layout.task_data / f"task-{run.task_id:06d}" / f"attempt-{attempt}"
         run.sandbox = TaskSandbox(self.env, self.layout, folder, run.project_dir, run.writable, preferences.extra_readonly_paths)
-        run.extra_read = [Path(p).resolve() for p in preferences.extra_readonly_paths] + [self.layout.global_rules.resolve()]
+        shared = [self.layout.global_rules.resolve(), self.layout.global_library.resolve()]
+        run.extra_read = [Path(p).resolve() for p in preferences.extra_readonly_paths] + shared
         run.policy = Rules(run.project_dir.resolve(), run.sandbox.tmp.resolve(), preferences.confirm_deletes, preferences.confirm_installs,
                            preferences.allow_web)  # fmt: skip
         names = [str(w.relative_to(run.project_dir)) for w in run.writable]
         system = run.sandbox.control / "system_prompt.md"
         cpus = cpus_for(preferences.cpu_percent)
-        system.write_text(context.system_prompt(current_rules, tools, names, len(cpus)), "utf-8")
+        library = global_library.guide(self.layout)
+        system.write_text(context.system_prompt(current_rules, tools, names, len(cpus), library, run.planning), "utf-8")
         (run.sandbox.control / "prompt.md").write_text(prompt, "utf-8")
         environment = run.sandbox.prepare(
             info.path,
@@ -383,11 +390,11 @@ class Runner:
                 "AVS_AGENT_URL": f"http://127.0.0.1:{self.env.port}/api/agent",
             },
         )
-        tools = (*TOOLS, *(WEB_TOOLS if preferences.allow_web else ()))
+        tools = (*(READ_TOOLS if run.planning else TOOLS), *(WEB_TOOLS if preferences.allow_web else ()))
         settings = run.sandbox.settings(preferences.approval_timeout_minutes, tools=tools, matcher="Bash|Edit|Write|Read|WebFetch")
         command = self.cli.command(
-            info, settings=settings, system_prompt=system, schema=context.RESULT_SCHEMA, resume=resume, model=preferences.model, effort=preferences.effort,
-            budget=preferences.max_budget_usd, tools=tools,
+            info, settings=settings, system_prompt=system, schema=context.PLAN_SCHEMA if run.planning else context.RESULT_SCHEMA, resume=resume,
+            model=preferences.model, effort=preferences.effort, budget=preferences.max_budget_usd, tools=tools,
         )  # fmt: skip
         log_name = f"logs/task-{run.task_id:06d}-attempt-{attempt}.jsonl"
         if run.cancel.is_set():
@@ -430,13 +437,21 @@ class Runner:
         self._judge(run, final, exit_code, stderr, started, changes)
 
     def _prompt(self, session: Session, project: Project, task: Task, resume: str | None) -> str:
-        if resume and task.error_message is None and task.attempts == 1 and task.parent_task_id:
-            return context.reply_prompt(task)
+        steps = ""
+        if task.plan_task_id and (plan := session.get(Task, task.plan_task_id)):
+            steps = context.plan_text(plan, task.plan_step, plans.original_request(session, plan))
+        elif task.planning and task.parent_task_id and not resume:
+            steps = f"## What the user asked for before\n\n{plans.original_request(session, session.get(Task, task.parent_task_id))}"
+        if resume and task.error_message is None and task.attempts == 1:
+            if task.parent_task_id:
+                return context.reply_prompt(task)
+            if steps:
+                return context.step_prompt(task, steps)
         last = session.scalar(select(TaskExecution).where(TaskExecution.task_id == task.id).order_by(TaskExecution.id.desc()).limit(1))
         if resume:
             return context.resume_prompt(task, (last and last.stderr_tail) or "the run was stopped or failed")
         revision = session.scalar(select(Revision).where(Revision.task_id == task.id))
-        return context.task_prompt(task, self.project_state(session, project, before=task.id), revision.affected_files if revision else [])
+        return context.task_prompt(task, self.project_state(session, project, before=task.id), revision.affected_files if revision else [], steps)
 
     @staticmethod
     def project_state(session: Session, project: Project, before: int | None = None) -> list[str]:
@@ -640,8 +655,7 @@ class Runner:
             execution.status = stopped.code if stopped else ("finished" if ok else "failed")
             if final:
                 execution.cost_usd, execution.turns = final.get("total_cost_usd"), final.get("num_turns")
-                usage = final.get("usage") or {}
-                execution.usage = {k: v for k, v in usage.items() if k.endswith("_tokens") and isinstance(v, int)}
+                execution.usage = token_usage(final)
             session.execute(
                 update(Approval).where(Approval.task_id == run.task_id, Approval.status == "pending").values(
                     status="expired", decided_at=now()
@@ -668,7 +682,7 @@ class Runner:
             project = session.get(Project, run.project_id)
             formats = {f.kind: f for f in project.formats}
             videos = list(session.scalars(select(VideoOutput).where(VideoOutput.task_id == run.task_id, VideoOutput.created_at >= started)))
-            checks = validation.check_result(run.project_dir, report, videos, formats)
+            checks = validation.check_result(run.project_dir, report, videos, formats, planning=run.planning)
         failed = [c for c in checks if not c["ok"]]
         outcome = (report or {}).get("outcome")
         conflicts = (report or {}).get("rule_conflicts") or []
@@ -677,7 +691,9 @@ class Runner:
         elif outcome in ("partial", "needs_confirmation") or conflicts:
             status = "needs_input"
         else:
-            status = "completed"
+            status = "planned" if run.planning else "completed"
+        if status != "failed":
+            self._share_sounds(run, project)  # before the next step of a plan can start, so that it finds them
         with self.db.write() as session:
             task = session.get(Task, run.task_id)
             task.result, task.checks, task.outcome, task.status = report, checks, outcome, status
@@ -691,10 +707,31 @@ class Runner:
                 task.error_message = report["summary"]
                 task.error_hint = "Read the summary, then retry or change the instruction."
             self._finish(session, task, changes, videos)
-        self._log(run, "phase" if status == "completed" else "warning", {
-            "completed": "Task completed", "needs_input": "Task ended and needs your decision",
+            if status == "completed":
+                self.on_completed(session, task)
+        self._log(run, "phase" if status in ("completed", "planned") else "warning", {
+            "completed": "Task completed", "planned": "The plan is ready. Nothing is made until you start a step",
+            "needs_input": "Task ended and needs your decision",
             "failed": "Task failed: " + (task.error_message or ""),
         }[status])  # fmt: skip
+
+    def _share_sounds(self, run: Running, project: Project) -> None:
+        """Music and sound effects of all attempts go to the global library, so that no project has to make them again."""
+        try:
+            with self.db.read() as session:
+                made = select(TaskOutput.path).where(TaskOutput.task_id == run.task_id, TaskOutput.change != "deleted")
+                paths = [p for p in session.scalars(made) if (run.project_dir / p).is_file()]
+            added = global_library.collect_sounds(self.layout, project.name, run.project_dir, paths)
+            if not added:
+                return
+            with self.db.write() as session:
+                for path in added:
+                    record(session, "file", f"Added to the global library: {path}", project_id=run.project_id, task_id=run.task_id)
+            self._log(run, "phase", f"Added to the global library: {', '.join(added)}")
+            self.bus.publish(global_library.NAME)
+        except Exception as error:  # the work of the task itself is not affected
+            log.exception("could not share the sounds of task %s", run.task_id)
+            self._log(run, "warning", redact(f"Sounds could not be added to the global library: {error}"))
 
     def _fail(self, run: Running, failure: Failure) -> None:
         cancelled = failure.code == "cancelled"
@@ -732,8 +769,10 @@ class Runner:
             }  # fmt: skip
             write_atomic(self.library.root(project) / "revisions" / f"revision-{revision.number:03d}.json",
                          json.dumps(document, indent=2, ensure_ascii=False) + "\n")  # fmt: skip
-        level = {"completed": "info", "failed": "error"}.get(task.status, "warning")
-        words = {"needs_input": "needs your decision", "queued": "will be tried again"}.get(task.status, task.status)
+        level = {"completed": "info", "planned": "info", "failed": "error"}.get(task.status, "warning")
+        words = {"needs_input": "needs your decision", "planned": "has a plan that waits for you", "queued": "will be tried again"}.get(
+            task.status, task.status
+        )
         record(session, "task", f"Task {task.id} {words}." + (f" {task.error_message}" if task.error_message else ""), level=level,
                project_id=task.project_id, task_id=task.id)  # fmt: skip
         self._format_status(session, task)
@@ -753,7 +792,7 @@ class Runner:
                         VideoOutput.project_id == task.project_id, VideoOutput.format == kind, VideoOutput.kind == "final"
                     )
                 )  # fmt: skip
-                ended = {"failed": "failed", "needs_input": "needs_input"}
+                ended = {"failed": "failed", "needs_input": "needs_input", "planned": "planned"}
                 value = ended.get(task.status) or ("ready" if has_final else "in_progress" if task.status == "completed" else "not_started")
             row.status, row.status_task_id = value, task.id
 
@@ -798,6 +837,10 @@ class Runner:
         self.show_status(run)
         self._log(run, "phase", "Approved automatically" if status == "auto" else f"Approval {status}")
         self.bus.publish("approvals")
+
+    def note(self, run: Running, kind: str, text: str) -> None:
+        """An entry in the log of a task from another service."""
+        self._log(run, kind, text)
 
     def _log(self, run: Running, kind: str, text: str, **extra) -> None:
         """Append one readable entry to the execution log inside the project."""

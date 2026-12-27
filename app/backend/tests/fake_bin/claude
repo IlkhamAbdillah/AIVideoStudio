@@ -7,7 +7,9 @@ does is written in the instruction, one [[action]] after the other:
 
   [[bash COMMAND]]  [[write PATH|TEXT]]  [[sleep SECONDS]]  [[result JSON]]
   [[say TEXT]]  [[read PATH]]  [[grep PATH]]  [[lost]] (the session to continue is gone)  [[system TEXT]] (says whether the rules contain it)
-  [[error TEXT]]  [[exit CODE]]  [[once ACTION]] (only on the first attempt)
+  [[error TEXT]]  [[exit CODE]]  [[once ACTION]] (only on the first attempt)  [[unless PATH|ACTION]] (if the file is missing)
+
+When only a plan is asked for, the instruction is not carried out: each part between " --- " becomes a step.
 """
 
 import json
@@ -87,11 +89,24 @@ report = {
     "consistency": {"checked": True, "notes": "", "issues": []}, "rule_conflicts": [],
 }
 request = prompt.rsplit("## Request", 1)[-1].rsplit("The request was:", 1)[-1]
+planning = '"plan"' in (value("--json-schema") or "")
+if planning:
+    report = {"outcome": "planned", "summary": "This is the approach.", "rule_conflicts": [], "plan": [
+        {"title": part.split("[[")[0].strip() or "Work", "work": part.strip(), "result": "Something to look at.",
+         "load": "gpu" if "graphics" in part else "light", "load_note": "Blender renders 100 frames." if "graphics" in part else ""}
+        for part in request.split(" --- ") if part.strip()]}
 for action in re.findall(r"\[\[(.*?)\]\]", request, re.S):
+    if planning and not action.startswith("try "):
+        continue
+    action = action.removeprefix("try ")
     if action.startswith("once "):
         if "--resume" in args:
             continue
         action = action[5:]
+    if action.startswith("unless "):
+        path, _, action = action[7:].partition("|")
+        if os.path.exists(path):
+            continue
     verb, _, rest = action.partition(" ")
     if verb == "bash":
         tool("Bash", {"command": rest})
@@ -131,5 +146,7 @@ if "--json-schema" not in args:
     report = None
 elif not answer:
     emit(type="assistant", message={"content": [{"type": "text", "text": "All done."}]})
-emit(type="result", subtype="success", is_error=False, result="ok", structured_output=report, total_cost_usd=0.01, num_turns=counter,
+emit(type="result", subtype="success", is_error=False, result="ok", structured_output=report,
+     total_cost_usd=0.03 if "--resume" in args else 0.01,  # the real one adds up the whole session here, but not in "usage"
+     num_turns=counter,
      usage={"input_tokens": 10, "output_tokens": 5})

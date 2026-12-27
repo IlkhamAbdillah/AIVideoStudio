@@ -91,6 +91,7 @@ export function Instruct({ project }: { project: Project }) {
           <span>Change only {FORMAT_NAME[chosen].toLowerCase()} files<span className="block text-xs text-muted-foreground">Scripts and shared assets become read-only, so a task for the other format can run at the same time.</span></span>
         </label>
       )}
+      {type === "production" && <p className="text-muted-foreground">Claude first writes a plan in steps and makes nothing yet. Then you start the steps one by one, or up to the step you choose.</p>}
       <Button type="submit" disabled={!!busy || !text.trim() || !enabled.length}><Send /> {busy ? "Sending…" : "Send to Claude"}</Button>
     </form>
   );
