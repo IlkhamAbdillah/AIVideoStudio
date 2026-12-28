@@ -52,6 +52,15 @@ def groups(app, project) -> dict:
     return {g["key"]: g for g in app.get(f"/projects/{project['id']}/storage")["cleanable"]}
 
 
+def test_temporary_files_are_not_part_of_the_project_size(app):
+    project = app.project()
+    app.run(project, "[[bash head -c 3000000 /dev/zero > $TMPDIR/big.bin]] [[bash head -c 1000000 /dev/zero > work/part.bin]]")
+    found = app.get(f"/projects/{project['id']}/storage")
+    real = sum({p.stat().st_ino: p.stat().st_size for p in app.folder(project).rglob("*") if p.is_file()}.values())
+    assert found["size"] == real and 1_000_000 < real < 3_000_000  # with the kept version
+    assert found["temporary"] >= 3_000_000 and next(g for g in found["cleanable"] if g["key"] == "temporary")["size"] == found["temporary"]
+
+
 def test_clean_up_deletes_only_what_was_shown(app):
     project, root = filled(app)
     found = groups(app, project)

@@ -21,16 +21,17 @@ from sqlalchemy import func, select
 
 from . import media, policy, validation
 from .activity import record
-from .adapters.base import ImageProvider, VoiceProvider
+from .adapters.base import VoiceProvider
 from .adapters.blender import Blender
 from .errors import StudioError, conflict, invalid
 from .models import Approval, Project, ProjectFormat, VideoOutput, now
 from .paths import FORMAT_DIRS, existing_file, inside, scan, slugify
 from .runner import Running, Wait, cpus_for
-from .schemas import BlenderIn, FileRef, ImageIn, NextVersion, SoundCopy, SoundQuery, ToolCall, VoiceIn
+from .schemas import BlenderIn, FileRef, NextVersion, SoundCopy, SoundQuery, ToolCall, VoiceIn
 from .studio import Studio
 
 MAX_DETAIL = 20_000
+MAX_SOUNDS = 100
 router = APIRouter(prefix="/api/agent", tags=["running task"], include_in_schema=False)
 
 
@@ -241,7 +242,9 @@ def voice_generate(body: VoiceIn, run: Run, request: Request) -> dict:
 
 @router.post("/sound/list")
 def sound_list(body: SoundQuery, run: Run, request: Request) -> dict:
-    return {"sounds": request.app.state.studio.registry.first(VoiceProvider).sounds(body.kind, body.search)}
+    found = request.app.state.studio.registry.first(VoiceProvider).sounds(body.kind, body.search)
+    out = {"total": len(found), "sounds": found[:MAX_SOUNDS]}
+    return out | ({"note": f"Only the first {MAX_SOUNDS} are listed. Narrow it down with --search."} if len(found) > MAX_SOUNDS else {})
 
 
 @router.post("/sound/copy")
@@ -249,14 +252,6 @@ def sound_copy(body: SoundCopy, run: Run, request: Request) -> dict:
     provider = request.app.state.studio.registry.first(VoiceProvider)
     suffix = Path(body.name).suffix.lower()
     return produce(run, body.out, {suffix}, lambda target: provider.copy_sound(body.kind, body.name, target))
-
-
-@router.post("/image/generate")
-def image_generate(body: ImageIn, run: Run, request: Request) -> dict:
-    studio: Studio = request.app.state.studio
-    provider = studio.registry.first(ImageProvider)
-    with studio.heavy.program(run, f"{provider.title} makes {Path(body.out).name}"):
-        return produce(run, body.out, {".png", ".jpg", ".webp"}, lambda target: provider.generate(request=body.request, target=target))
 
 
 def _gone(request: Request) -> bool:

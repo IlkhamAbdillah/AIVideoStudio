@@ -4,6 +4,7 @@ import { Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Field } from "@/components/common";
+import { ToolState } from "@/components/tools";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -48,7 +49,7 @@ export function Instruct({ project }: { project: Project }) {
         key.current ??= crypto.randomUUID(); // a second click or a lost answer cannot create a second task
         const task = await run("send", () => api<TaskDetail>(`/projects/${project.id}/tasks`, {
           body: {
-            type, instruction: text, target_format: chosen, scope: alone && chosen !== "both" ? "format" : "project", scene_ref: revision ? scene : "",
+            type, instruction: text, target_format: chosen, scope: alone && type !== "production" && chosen !== "both" ? "format" : "project", scene_ref: revision ? scene : "",
             affected_files: revision ? files.split("\n").map((f) => f.trim()).filter(Boolean) : [], request_key: key.current,
           },
         }), "Task added to the queue");
@@ -85,13 +86,14 @@ export function Instruct({ project }: { project: Project }) {
           </Field>
         </div>
       )}
-      {chosen !== "both" && enabled.length === 2 && (
+      {type !== "production" && chosen !== "both" && enabled.length === 2 && (
         <label className="flex items-start gap-2.5">
           <Checkbox checked={alone} onCheckedChange={(value) => setAlone(value === true)} className="mt-0.5" />
           <span>Change only {FORMAT_NAME[chosen].toLowerCase()} files<span className="block text-xs text-muted-foreground">Scripts and shared assets become read-only, so a task for the other format can run at the same time.</span></span>
         </label>
       )}
       {type === "production" && <p className="text-muted-foreground">Claude first writes a plan in steps and makes nothing yet. Then you start the steps one by one, or up to the step you choose.</p>}
+      <ToolState />
       <Button type="submit" disabled={!!busy || !text.trim() || !enabled.length}><Send /> {busy ? "Sending…" : "Send to Claude"}</Button>
     </form>
   );

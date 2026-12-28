@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { AssetGrid } from "@/components/assets";
 import { Chats } from "@/components/chat";
-import { Confirm, Empty, Loading, OpenFolder, OpenOutput, PageHeader, Panel, PathLine, Problem, Section } from "@/components/common";
+import { Confirm, Empty, Fold, Loading, OpenFolder, OpenOutput, PageHeader, Panel, PathLine, Problem, Section } from "@/components/common";
 import { Instruct } from "@/components/instruct";
 import { ProjectForm } from "@/components/project-form";
 import { PlanSteps } from "@/components/plan";
@@ -44,7 +44,7 @@ function Workspace() {
   if (!p || p.id !== id) return <Loading rows={5} />;
   return (
     <>
-      <PageHeader title={p.name} note={p.description}>
+      <PageHeader title={p.name} note={p.description && <Fold title="Description">{p.description}</Fold>}>
         {p.archived ? <span className="text-xs text-attention">Archived</span> : <Status status={p.status} />}
         <OpenOutput projectId={id} />
         <OpenFolder projectId={id} label="Project folder" />
@@ -245,8 +245,9 @@ function Tasks({ p }: { p: Project }) {
             {revisions.revisions.map((r) => (
               <li key={r.id} className="space-y-1 border-b px-4 py-3 last:border-0">
                 <div className="flex justify-between gap-3"><Link href={`/task?id=${r.task_id}`} className="font-medium hover:underline">Revision {r.number}: {TASK_TYPES[r.kind]}</Link><Status status={r.status} /></div>
-                <p>{r.instruction}</p>
-                {r.finished_at && <p className="text-muted-foreground">{r.changed_files.length} {r.changed_files.length === 1 ? "file" : "files"} changed.{r.new_videos.length > 0 && ` New: ${r.new_videos.map((v) => `${FORMAT_NAME[v.format].toLowerCase()} version ${v.version}`).join(", ")}.`} {r.summary}</p>}
+                <Fold title="Instruction" className="text-muted-foreground">{r.instruction}</Fold>
+                {!!r.answers?.length && <Fold title={r.answers.length === 1 ? "Your answer" : `Your ${r.answers.length} answers`} className="text-muted-foreground"><ol className="list-decimal space-y-2 pl-5">{r.answers.map((a, i) => <li key={i}>{a.message}</li>)}</ol></Fold>}
+                {r.finished_at && <Fold title="Result" className="text-muted-foreground">{r.changed_files.length} {r.changed_files.length === 1 ? "file" : "files"} changed.{r.new_videos.length > 0 && ` New: ${r.new_videos.map((v) => `${FORMAT_NAME[v.format].toLowerCase()} version ${v.version}`).join(", ")}.`} {r.summary}</Fold>}
               </li>
             ))}
           </ul></Panel>

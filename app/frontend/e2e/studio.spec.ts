@@ -69,6 +69,9 @@ test("a new production is planned first, and its steps start on request", async 
   await expect(page.getByText("Claude first writes a plan in steps")).toBeVisible();
   await page.getByRole("button", { name: "Send to Claude" }).click();
   await expect(page.getByRole("status").getByText("Plan ready")).toBeVisible();
+  await expect(page.getByRole("listitem", { name: "Step 2" })).toContainText("Heavy on the GPU");
+  await expect(page.getByText("Blender renders 100 frames.")).toHaveCount(0);
+  await page.getByRole("button", { name: "2. Render on the graphics card" }).click();
   await expect(page.getByRole("listitem", { name: "Step 2" })).toContainText("Heavy on the GPU: Blender renders 100 frames.");
   await page.screenshot({ path: "test-results/plan.png", fullPage: true });
   await page.getByRole("button", { name: "Start step 1" }).click();
@@ -183,10 +186,64 @@ test("a rule conflict asks the user, and the answer continues the work", async (
   await send(page, p.id, `Use red. [[result ${JSON.stringify(result)}]]`);
   const decision = page.getByRole("region", { name: "Your decision" });
   await expect(decision).toContainText("Red was requested");
+  const url = page.url();
   await decision.getByLabel("Your answer").fill("Use blue instead.");
   await decision.getByRole("button", { name: "Send answer" }).click();
-  await expect(page.getByText("Use blue instead.")).toBeVisible();
+  const decided = page.getByRole("region", { name: "Your decisions" });
+  await expect(decided).toContainText("Use blue instead.");
   await expect(page.getByRole("status").getByText("Completed")).toBeVisible();
+  await expect(page).toHaveURL(url);
+  await decided.getByRole("button", { name: /Claude asked/ }).click();
+  await expect(decided).toContainText("Red was requested");
+  await page.screenshot({ path: "test-results/answers.png", fullPage: true });
+});
+
+test("a proposed rule change is saved and the work goes on with one click", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "One click");
+  await call(page, "PUT", `/projects/${p.id}/rules`, { name: "SCENE_INSTRUCTIONS.md", content: "# Scenes\n- Nana: sits on the roof." });
+  const conflict = { rule_file: "SCENE_INSTRUCTIONS.md", rule: "Nana sits", conflict: "She should stand", proposed_change: "Let her stand", edits: [{ find: "- Nana: sits on the roof.", replace: "- Nana: stands on the roof." }] };
+  await send(page, p.id, `Stand. [[result ${JSON.stringify({ outcome: "needs_confirmation", summary: "Stopped.", rule_conflicts: [conflict] })}]]`);
+  const decision = page.getByRole("region", { name: "Your decision" });
+  await expect(decision).toContainText("- Nana: stands on the roof.");
+  const change = decision.getByRole("checkbox", { name: /Save this change/ });
+  await change.click();
+  await expect(decision.getByRole("button", { name: "Approve and continue" })).toHaveCount(0);
+  await change.click();
+  await page.screenshot({ path: "test-results/approve-rules.png", fullPage: true });
+  await decision.getByRole("button", { name: "Approve and continue" }).click();
+  await expect(page.getByText("I approve these rule changes.")).toBeVisible();
+  await expect(page.getByRole("status").getByText("Completed")).toBeVisible();
+  const { project: files } = await call<{ project: { name: string; content: string }[] }>(page, "GET", `/projects/${p.id}/rules`);
+  expect(files.find((f) => f.name === "SCENE_INSTRUCTIONS.md")!.content).toContain("Nana: stands");
+});
+
+test("descriptions are hidden until their title is clicked", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Wordy", ["long"]);
+  await call(page, "PATCH", `/projects/${p.id}`, { description: `${"A long description of this video. ".repeat(40)}The very end.` });
+  await page.goto(`/project?id=${p.id}&tab=instructions`);
+  const text = page.getByText("The very end.");
+  const toggle = page.getByRole("button", { name: "Description" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(text).toHaveCount(0);
+  await toggle.click();
+  await expect(text).toBeVisible();
+  await toggle.click();
+  await expect(text).toHaveCount(0);
+  const tools = page.getByRole("group", { name: "Tools for this task" });
+  await expect(tools).toContainText(/Ready:.*FFmpeg/);
+  await expect(tools).toContainText("AI Voice Studio did not answer");
+  await page.getByLabel("What should Claude do?").fill("Script [[write scripts/a.md|x]] --- Short");
+  await page.getByLabel("Kind of work").selectOption("production");
+  await page.getByRole("button", { name: "Send to Claude" }).click();
+  await expect(page.getByText("Something to look at.")).toHaveCount(0);
+  await page.getByRole("button", { name: "1. Script" }).click();
+  await expect(page.getByText("Something to look at.")).toHaveCount(1);
+  await expect(page.getByText("This is the approach.")).toHaveCount(0);
+  await page.goto(`/project?id=${p.id}`);
+  await page.getByRole("button", { name: "1. Script" }).click();
+  await page.screenshot({ path: "test-results/folded-project.png" });
 });
 
 test("rules keep versions and notice changes made elsewhere", async ({ page }) => {
@@ -309,11 +366,12 @@ test("the global chat turns ideas into projects and changes global rules", async
 test("cleaning up deletes the chosen group only", async ({ page }) => {
   await signIn(page);
   const p = await project(page, "Clean me");
-  await send(page, p.id, `Draft. ${ffmpeg("long_form/renders/d_v001.mp4", "640x360")} [[write work/tmp/x.txt|temporary]]`);
+  await send(page, p.id, `Draft. ${ffmpeg("long_form/renders/d_v001.mp4", "640x360")} [[write work/tmp/x.txt|temporary]] [[bash head -c 2000000 /dev/zero > $TMPDIR/big.bin]]`);
   await expect(page.getByRole("status").getByText("Completed")).toBeVisible();
   await page.goto("/storage");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Clean me" }) });
   await expect(row.getByRole("button", { name: "Move to drive" })).toBeDisabled();
+  await expect(row).toContainText(/and .+ temporary files of tasks/);
   await row.getByRole("button", { name: /Clean up/ }).click();
   await row.getByRole("checkbox", { name: "Draft videos" }).click();
   await page.screenshot({ path: "test-results/storage.png" });

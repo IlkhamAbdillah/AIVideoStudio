@@ -4,7 +4,7 @@ import { Cpu, Play, Square } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "cn";
-import { Panel, Section } from "@/components/common";
+import { Fold, Panel, Section } from "@/components/common";
 import { Status } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { api, type Plan, type PlanStep, type TaskDetail } from "@/lib/api";
@@ -38,10 +38,16 @@ export function PlanSteps({ plan, readOnly }: { plan: Plan; readOnly?: boolean }
           {plan.steps.map((s) => (
             <li key={s.number} aria-label={`Step ${s.number}`} className="grid gap-x-6 gap-y-3 border-b p-4 last:border-0 sm:grid-cols-[minmax(0,1fr)_auto]">
               <div className="min-w-0">
-                <h3 className={cn("font-medium break-words", s.status === "completed" && "text-muted-foreground")}>{s.number}. {s.title}</h3>
-                <p className="mt-1 max-w-[80ch] break-words whitespace-pre-wrap text-muted-foreground">{s.work}</p>
-                {s.result && <p className="mt-1 max-w-[80ch] break-words text-muted-foreground"><span className="text-foreground">Result:</span> {s.result}</p>}
-                {LOAD[s.load] && <p className="mt-2 flex items-start gap-1.5"><Cpu className="mt-0.5 size-4 shrink-0" aria-hidden /><span className="min-w-0 break-words"><span className="font-medium">{LOAD[s.load]}</span>{s.load_note && `: ${s.load_note}`}</span></p>}
+                <h3 className={cn("font-medium", s.status === "completed" && "text-muted-foreground")}>
+                  <Fold title={`${s.number}. ${s.title}`}>
+                    <div className="space-y-2 font-normal">
+                      <p>{s.work}</p>
+                      {s.result && <p><span className="text-foreground">Result:</span> {s.result}</p>}
+                      {LOAD[s.load] && s.load_note && <p><span className="text-foreground">{LOAD[s.load]}:</span> {s.load_note}</p>}
+                    </div>
+                  </Fold>
+                </h3>
+                {LOAD[s.load] && <p className="mt-1 flex items-center gap-1.5 pl-5 text-xs text-muted-foreground"><Cpu className="size-3.5 shrink-0" aria-hidden />{LOAD[s.load]}</p>}
               </div>
               <div className="flex flex-wrap items-start gap-2 sm:w-44 sm:flex-col sm:items-end">
                 {s.status && s.task_id ? <Link href={`/task?id=${s.task_id}`} className="underline-offset-3 hover:underline"><Status status={s.status} /></Link>

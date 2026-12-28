@@ -1,23 +1,19 @@
-"""Production adapters: the real AI Voice Studio with its own stand-in for Google, and a stand-in for ComfyUI."""
+"""Production adapters: the real AI Voice Studio with its own stand-in for Google, and a stand-in for Blender."""
 
 from __future__ import annotations
 
 import io
 import json
 import os
-import struct
 import subprocess
-import threading
 import wave
-import zlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 from conftest import App, alive, free_port
 
+from avs.adapters.base import Health
 from avs.adapters.blender import PID_LINE, Blender
 from avs.adapters.voice_studio import SIBLING
 
@@ -127,54 +123,13 @@ def test_voice_token_only_goes_to_this_computer(app):
     app.call("PUT", "/integrations/ffmpeg", 404, json={})
 
 
-def _png() -> bytes:
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    rows = b"".join(b"\0" + b"\xff\x80\x00" * 8 for _ in range(8))
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
-
-
-class FakeComfy(BaseHTTPRequestHandler):
-    def _send(self, data, kind="application/json"):
-        body = data if isinstance(data, bytes) else json.dumps(data).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        url = urlparse(self.path)
-        if url.path == "/system_stats":
-            self._send({"system": {"comfyui_version": "1.0"}})
-        elif url.path == "/models/checkpoints":
-            self._send(["test.safetensors"])
-        elif url.path == "/history/p1":
-            self._send({"p1": {"outputs": {"9": {"images": [{"filename": "a.png", "subfolder": "", "type": "output"}]}}}})
-        else:
-            assert parse_qs(url.query)["filename"] == ["a.png"]
-            self._send(_png(), "image/png")
-
-    def do_POST(self):
-        assert json.loads(self.rfile.read(int(self.headers["Content-Length"])))["prompt"]["1"]["class_type"] == "SaveImage"
-        self._send({"prompt_id": "p1"})
-
-    def log_message(self, *args):
-        pass
-
-
-def test_comfyui(make_app):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeComfy)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    app = make_app(comfyui_url=f"http://127.0.0.1:{server.server_port}")
-    project = app.project()
-    task = app.run(project, """[[write work/w.json|{"1": {"class_type": "SaveImage", "inputs": {}}}]]
-        [[bash studio image generate --workflow work/w.json --out assets/images/lava_v1.png]]""")  # fmt: skip
-    assert "test.safetensors" in (app.root / f"task_data/task-{task['id']:06d}/attempt-1/control/system_prompt.md").read_text()
-    picture = app.get("/assets", params={"kind": "image"})["assets"][0]
-    assert picture["path"] == "assets/images/lava_v1.png" and picture["media"]["width"] == 8 and picture["task_id"] == task["id"]
-    server.shutdown()
+def test_a_long_list_of_sounds_is_shortened(app, monkeypatch):
+    voice = app.studio.registry.adapters["voice_studio"]
+    monkeypatch.setattr(voice, "health", lambda: Health("ready", "Test."))
+    monkeypatch.setattr(voice, "sounds", lambda kind, search="": [{"name": f"{search}{n}.wav"} for n in range(250)])
+    task = app.run(app.project(), "[[bash studio sound list --kind sfx --search pop > work/list.json]]")
+    listed = json.loads((app.folder(app.get(f"/projects/{task['project_id']}")) / "work/list.json").read_text())
+    assert listed["total"] == 250 and len(listed["sounds"]) == 100 and "--search" in listed["note"]
 
 
 def test_custom_tools_come_from_a_file(make_app, tmp_path):

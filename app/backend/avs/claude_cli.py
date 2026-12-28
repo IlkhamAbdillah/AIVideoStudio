@@ -26,6 +26,7 @@ OPTIONAL = {
     "--append-system-prompt-file": "rules at system level",
     "--system-prompt-snapshot": "uses the current rules when a session continues",
     "--resume": "continuing a stopped task",
+    "--add-dir": "looking at pictures in the temporary folder and the global library",
     "--max-budget-usd": "spending limit",
     "--effort": "effort setting",
     "--model": "model setting",
@@ -118,9 +119,9 @@ class ClaudeCli:
 
     def command(
         self, info: CliInfo, *, settings: Path, system_prompt: Path, schema: dict | None, resume: str | None,
-        tools: tuple[str, ...], model: str = "", effort: str = "", budget: float = 0, partial: bool = False,
+        tools: tuple[str, ...], readable: list[Path], model: str = "", effort: str = "", budget: float = 0, partial: bool = False,
     ) -> list[str]:  # fmt: skip
-        """The prompt itself goes to standard input."""
+        """The prompt itself goes to standard input. `readable`: folders outside the project that the file tools may open."""
         command = [
             info.path, "--print", "--output-format", "stream-json", "--verbose",
             "--restricted", "--tools", ",".join(tools), "--settings", str(settings), "--permission-mode", "dontAsk",
@@ -134,6 +135,8 @@ class ClaudeCli:
         add("--permission-prompts", "none")
         add("--append-system-prompt-file", str(system_prompt))
         add("--system-prompt-snapshot", "off")
+        if readable:  # only opens the tools; the hook and the kernel still decide what may be written
+            add("--add-dir", *map(str, readable))
         if schema:
             add("--json-schema", json.dumps(schema, separators=(",", ":")))
         if partial:
@@ -153,7 +156,7 @@ class ClaudeCli:
 
 _RENDER = re.compile(r"\b(remotion\s+(render|still)|manim\b|(?:studio\s+)?blender\b|melt\b|ffmpeg\s+(?!-version|-hide_banner\s+-(?:version|encoders|filters)))")
 _CHECK = re.compile(r"\b(studio\s+(probe|check)|ffprobe)\b")
-_MAKE = re.compile(r"\bstudio\s+(voice\s+generate|image\s+generate|sound\s+copy)\b")
+_MAKE = re.compile(r"\bstudio\s+(voice\s+generate|sound\s+copy)\b")
 
 
 def phase_of(tool: str, data: dict) -> tuple[str, str]:

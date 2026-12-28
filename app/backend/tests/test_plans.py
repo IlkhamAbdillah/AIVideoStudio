@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from avs.models import Task
+
 THREE = "Script [[write scripts/a.md|one]] --- Render on the graphics card [[write work/b.md|two]] --- Finish [[write work/c.md|three]]"
 
 
@@ -60,6 +62,17 @@ def test_steps_run_one_at_a_time_or_up_to_a_chosen_one(app):
     assert app.get(f"/projects/{project['id']}")["plan"] is None
 
 
+def test_a_production_for_one_format_can_still_write_shared_files(app):
+    """Its script and sound belong in the shared folders, also when an older plan was limited to the format."""
+    project = app.project()
+    plan = app.run(project, THREE, type="production", target_format="long", scope="format")
+    assert plan["scope"] == "project"
+    with app.studio.db.write() as session:
+        session.get(Task, plan["id"]).scope = "format"
+    step = app.wait(start(app, plan, 1))
+    assert step["scope"] == "project" and [o["path"] for o in step["outputs"]] == ["scripts/a.md"]
+
+
 def test_two_clicks_start_a_step_once(app):
     plan = plan_of(app, app.project(), "Slow [[sleep 2]] --- Next [[write work/c.md|x]]")
     assert start(app, plan, 1)["id"] == start(app, plan, 2)["id"]
@@ -82,8 +95,9 @@ def test_a_question_holds_back_the_rest_until_it_is_answered(app):
     asked = app.wait(start(app, plan, 2))
     assert asked["status"] == "needs_input" and states(app, plan) == ["needs_input", None]
     start(app, plan, 2, 409)
-    app.post(f"/tasks/{asked['id']}/reply", {"message": "Go on"}, 201)
+    assert app.post(f"/tasks/{asked['id']}/reply", {"message": "Go on"}, 201)["id"] == asked["id"]
     app.until(lambda: states(app, plan) == ["completed"] * 2)
+    assert app.get("/tasks")["total"] == 3
 
 
 def test_cancelling_or_stopping_ends_the_series(app):

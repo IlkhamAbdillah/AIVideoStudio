@@ -24,7 +24,6 @@ function server(name: string, port: number, claude: string) {
     reuseExistingServer: false,
     env: {
       AVS_PORT: String(port), AVS_DATA_ROOT: home, AVS_OUTPUT_DIR: path.join(home, "output"), AVS_BLENDER_BIN: "/nonexistent", AVS_CLAUDE_BIN: claude, AVS_VOICE_URL: "http://127.0.0.1:9", AVS_VOICE_CLI: "/nonexistent",
-      AVS_COMFYUI_URL: "http://127.0.0.1:9",
     },
   };
 }

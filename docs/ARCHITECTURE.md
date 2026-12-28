@@ -6,7 +6,7 @@ One Python process serves the API, live events and the dashboard, and starts one
 Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
                                           ├─ SQLite: projects, tasks, versions, activity
                                           ├─ library + watcher: project folders → database
-                                          ├─ adapters: AI Voice Studio, ComfyUI, FFmpeg, …
+                                          ├─ adapters: AI Voice Studio, FFmpeg, Blender, …
                                           └─ runner ─ sandbox ─ claude --print
                                                                   ├─ permission hook → app
                                                                   └─ Bash → stricter sandbox → `studio` command → app
@@ -41,8 +41,12 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **The disk is the truth for files.** The database holds facts about them. Notifications give speed; a regular comparison gives certainty.
 - **Status comes from events.** "Rendering", for example, means that a render command is running. There are no percentages, because Claude Code does not report any.
 - **A task succeeds only if** Claude Code exits cleanly, returns the structured result, and final videos pass ffprobe checks for size, frame rate and codec.
-- **Locks.** A task for one format "only" locks that format; every other task locks the project. Tasks of different projects run in parallel up to the limit.
-- **Rules are read-only for tasks.** Each task records the rule versions it used.
+- **Locks.** A task for one format "only" locks that format; every other task locks the project. A production always gets the whole project, because it writes scripts and sound in the shared folders. Tasks of different projects run in parallel up to the limit.
+- **Rules are read-only for tasks.** Each task records the rule versions it used. A conflict carries exact replacements for the rule file; the user's click saves them and queues the task again in one write. The text comes from the stored result, not from the browser, and nothing is saved unless every replacement fits exactly once.
+- **An answer belongs to the task that asked.** It is added to `tasks.answers` together with the question, and the same task is queued again. So one request stays one task, one plan step and one revision. Only a message after another end (`Studio._follow_up`) makes a new task. Older databases hold answers as tasks of their own. `chains.py` finds such a chain; `Studio.task` returns its newest task, and `views.task` shows it as one. `Revision.number` names the file on the disk and never changes, while the number users see leaves the answers out.
+- **The time limit measures Claude, not its programs.** While a shell command runs, neither the time limit nor the silence limit counts. Each command has its own limit (`command_timeout_minutes`), which Claude Code enforces.
+- **A continued attempt keeps the temporary folder** of the one before, because its session knows those files by their full path. A new task gets an empty one.
+- **`--restricted` confines the file tools to the project,** so the temporary folder, the global library and the folders from Settings are named with `--add-dir`. The hook and the kernel still refuse to write in the shared ones.
 - **Final videos are never overwritten.** Each is hard-linked into `.versions/videos` and write-protected.
 - **The output folder holds copies.** Work happens on the Linux drive, because hard links, change notifications and kernel limits work reliably there.
 - **Windows Blender is started by the app,** not by the task, with a private copy of the script the user approved. It is stopped through its Windows process number.
@@ -54,7 +58,7 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **A new production is planned by a task of its own.** It has reading tools only and a sandbox without a writable project folder. Its result holds the steps. Each step is a normal task that continues the Claude session of the one before and gets the whole plan in its prompt.
 - **Only the next step of a plan is ever queued.** It is created in the same write that completes the step before (`Studio._continue_plan`), so a failure, question or cancellation needs no clean-up, and a restart loses nothing.
 - **The global library has no database records.** It is read from the disk each time. Tasks and chats get its path and file list in the system prompt, and read access from the sandbox. Tools outside the sandbox accept project files only, so Claude copies what it needs into the project. Tasks cannot write there: the app itself copies new music and effects after a task, judged by their content, before the next step of a plan can start.
-- **Heavy work is measured per task for the processor,** from the time used by the process tree of the task. The graphics card has no such numbers under WSL, so the app reports the runs of Blender and ComfyUI, which it starts itself.
+- **Heavy work is measured per task for the processor,** from the time used by the process tree of the task. The graphics card has no such numbers under WSL, so the app reports the runs of Blender, which it starts itself.
 - **A chat is not a task.** It gets only reading tools, its own hook route with its own token, and a sandbox without a writable project folder. It takes no lock. Moving, cleaning and deleting a project wait until its answer has ended.
 - **The global chat is a chat without a project** (`project_id` is NULL). It runs in the folder of the global rules, which is read-only for it, and gets the list of projects in its prompt instead of their files.
 - **Tokens come from the event that ends an answer.** A stopped answer has none, and nothing is estimated. Claude Code reports the tokens of one run but the cost of the whole session, so `chats.session_cost` keeps the last total and an answer costs the difference.

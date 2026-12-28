@@ -7,6 +7,7 @@ Settings, external tools, storage, backup and problem solving. For a first start
 A request with the kind of work **New production** always starts with a plan. Claude reads the rules, files and libraries, but it has no tools for writing or running commands yet. The task then shows **Plan ready**, and nothing is made until you start a step. Revisions and general instructions run at once, without a plan.
 
 - **Start step 1** carries out one step. **Run up to step 4** carries out all steps up to that one, one after the other.
+- Only the titles of the steps are shown. Click a title to read what is done in it. The description of a project opens the same way.
 - You find the open plan on the overview of the project and on the page of each of its tasks. The project shows it until every step is done.
 - A step that fails, is cancelled or needs your decision holds back the later ones. After your answer the series goes on; after a cancellation you start it again.
 - **Stop after this step** lets the running step finish and starts no more.
@@ -30,7 +31,12 @@ A request with the kind of work **New production** always starts with a plan. Cl
 A task can stop and ask you:
 
 - **Claude asks for your permission:** shown on every page, for example before files are deleted.
-- **Needs your decision:** the request conflicts with a rule, or Claude has a question. Claude does not change rules. Edit the rule or say what to do instead, then answer on the task page.
+- **Needs your decision:** the request conflicts with a rule, or Claude has a question. Claude does not change rules.
+  - If Claude proposes an exact change, you see the old and the new text. **Approve and continue** saves the changes you leave selected as new versions of the rule files, and Claude goes on. A change of a global rule is marked, because it applies to every project. If the file has changed meanwhile and the text no longer fits, nothing is saved.
+  - Otherwise edit the rule or say what to do instead, then answer on the task page.
+  - Your answer stays in the task that asked, and that task goes on. A revision keeps its number, however often Claude asks. The questions and your answers are listed under **Your decisions**, and in the revision history of the project.
+  - In projects from before this change, each answer was a task and a revision of its own. They are shown as one task under its first number, with the state of the newest, and revisions are counted without them. The files in the `revisions/` folder of the project keep their old numbers, so there a new revision can have a higher number.
+- **A task that was limited to one format needs a shared folder:** select **Let Claude change shared files too** with your answer. A new production is never limited, because scripts and sound belong in the shared folders.
 
 ### Approve automatically
 
@@ -56,11 +62,17 @@ The production queue and the page of a running task show the CPU, GPU and RAM us
 While a task works the computer hard, every page shows a notice with the task, the program and the time since it began. The start and the end are also in the log of the task and in the activity list.
 
 - **Processor:** the task and the programs it started use more than 60% of the cores that tasks may use, for about six seconds. The notice goes when it has been calmer for ten seconds. With several tasks at once, each is measured by itself.
-- **Graphics card:** Blender or ComfyUI is running for a task. The use of the card cannot be measured for each program, so look at the graphs for the numbers.
+- **Graphics card:** Blender is running for a task. The use of the card cannot be measured for each program, so look at the graphs for the numbers.
+
+### Long renders
+
+- The **time limit** in Settings counts only the work of Claude. While a command runs, for example a render, it stands still. "Stop after silence" does not count then either.
+- **Longest command** in Settings limits one single command. The default is 6 hours.
+- Claude is told to save pictures one by one and to skip finished ones, so an interrupted render can go on where it stopped. It is not a separate queue: a render ends when its task is cancelled or the app closes.
 
 ### Continue or start over
 
-After a failure or cancellation, **Continue** resumes the same Claude session. **Start over** begins a new one with the files as they are.
+After a failure or cancellation, **Continue** resumes the same Claude session and keeps its temporary files. **Start over** begins a new one with the files as they are.
 
 Tasks use your Claude account. In **Settings** you can choose the model and effort, and limit cost, time and the number of parallel tasks.
 
@@ -89,11 +101,11 @@ Each project can have several chats. For every message, Claude receives the curr
 
 ### AI Voice Studio
 
-The app uses its REST API if it is running, otherwise its `voice` command. It never opens its database. With both apps side by side (`../ttsStudio`), no setup is needed. Otherwise set `AVS_VOICE_URL`, `AVS_VOICE_TOKEN_FILE` and `AVS_VOICE_CLI`.
+The app uses its REST API if it is running, otherwise its `voice` command. It never opens its database. The form for instructions shows whether it can be used now, together with the other tools.
 
-### ComfyUI
+With both apps side by side (`../ttsStudio`), no setup is needed. Otherwise set `AVS_VOICE_URL`, `AVS_VOICE_TOKEN_FILE` and `AVS_VOICE_CLI`.
 
-Start ComfyUI and enter its address under Integrations. Tasks send workflows in ComfyUI's API format. Which models exist depends on your installation, so describe your preferred workflow in the visual guidelines.
+The first list of a large sound folder on a Windows drive can take minutes, because Voice Studio looks into every file. The app waits up to five minutes and shows Claude at most 100 sounds at once.
 
 ### Output folder
 
@@ -105,7 +117,7 @@ Every finished video is also copied to the output folder, as `<project>/Long-for
 
 ### Storage
 
-The **Storage** page shows the space that is really left, and the size of each project.
+The **Storage** page shows the space that is really left, and the size of each project folder. Temporary files of its tasks are shown separately: they are in `task_data/`, not in the project folder, and can become larger than the project itself.
 
 - **Clean up** deletes draft videos, animation frames, packages and caches, temporary files, or earlier versions of files. You choose the groups and see the folders first. This cannot be undone. Finished videos, references, scripts and assets in use are never offered.
 - **Move to drive** puts a whole project in `Project files` inside the output folder. This needs an output folder on another drive, for example `C:`. You can still watch and open everything, but Claude can only work on it after **Move back**. The original is removed after the copy was read back and compared.
@@ -160,7 +172,8 @@ Start with **Settings > Diagnostics**.
 | Address already in use | Set another `AVS_PORT` in `.env`. |
 | No copy in the output folder | See Output folder in Diagnostics. The app tries again every minute. |
 | The access key is lost | It is in `config/access_key`. Delete the file and restart for a new key. |
-| A task stopped after silence | A render was longer than the limit. Raise "Stop after silence" in Settings. |
+| A task stopped after silence | Claude itself gave no sign for longer than "Stop after silence" in Settings. Use Continue. Running commands do not count. |
+| A render was cut off | It was longer than "Longest command" in Settings, or than the time Claude gave it. Raise the limit, then use Continue. |
 | A video does not play | Ask for H.264 with AAC in MP4. Any file can be downloaded. |
 | File monitoring unavailable | Usually the inotify limit: `sudo sysctl fs.inotify.max_user_watches=524288`. A regular scan continues meanwhile. |
 | Files on `/mnt/c` appear late | Windows drives send no notifications. Keep the data in the Linux file system. |

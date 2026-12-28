@@ -290,7 +290,7 @@ class Chats:
         tools = (*READ_TOOLS, *(WEB_TOOLS if preferences.allow_web else ()))
         command = self.runner.cli.command(
             info, settings=sandbox.settings(1, tools=tools, matcher="*"), system_prompt=system_file, schema=None, resume=resume,
-            model=preferences.model, effort=preferences.effort, budget=preferences.max_budget_usd, tools=tools, partial=True,
+            model=preferences.model, effort=preferences.effort, budget=preferences.max_budget_usd, tools=tools, readable=turn.readable, partial=True,
         )  # fmt: skip
         errors = sandbox.control.parent / "stderr.txt"
         with errors.open("wb") as stderr:

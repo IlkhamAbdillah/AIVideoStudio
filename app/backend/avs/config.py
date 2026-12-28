@@ -46,7 +46,6 @@ class Env(BaseSettings):
     voice_cli: str = ""
     voice_token_file: str = ""
     blender_bin: str = ""
-    comfyui_url: str = "http://127.0.0.1:8188"
 
     @model_validator(mode="after")
     def _safe_binding(self):
@@ -108,7 +107,8 @@ class Preferences(BaseModel):
 
     max_concurrent_tasks: int = Field(2, ge=1, le=8)
     cpu_percent: int = Field(50, ge=10, le=100)  # the part of the processor that tasks may use, all together
-    task_timeout_minutes: int = Field(180, ge=1, le=1440)
+    task_timeout_minutes: int = Field(180, ge=1, le=1440)  # without the time in which its commands run
+    command_timeout_minutes: int = Field(360, ge=10, le=1440)  # the longest that one shell command, such as a render, may take
     idle_timeout_minutes: int = Field(75, ge=1, le=720)
     approval_timeout_minutes: int = Field(60, ge=1, le=720)
     auto_retry_transient: int = Field(1, ge=0, le=5)

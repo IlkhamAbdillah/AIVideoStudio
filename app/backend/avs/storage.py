@@ -178,9 +178,10 @@ class Storage:
         for task_id in session.scalars(select(Task.id).where(Task.project_id == project.id)):
             for folder in (self.layout.task_data / f"task-{task_id:06d}").glob("attempt-*/tmp"):
                 groups["temporary"] |= {folder / name: info for name, info in _walk(folder)[0].items()}
+        # The temporary files are not in the project folder, so they are not part of its size.
         unique = {info.st_ino: info.st_size for info in files.values()}
         temporary = {info.st_ino: info.st_size for info in groups["temporary"].values()}
-        return {"size": sum(unique.values()) + sum(temporary.values()), "files": len(files)}, groups
+        return {"size": sum(unique.values()), "temporary": sum(temporary.values()), "files": len(files)}, groups
 
     @staticmethod
     def _category(name: str, current: set, drafts: set, pictures: dict[str, int]) -> str | None:

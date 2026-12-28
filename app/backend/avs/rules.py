@@ -137,13 +137,44 @@ def add(session: Session, layout: Layout, project: Project | None, name: str, te
     rule_set = _find(session, project, name)
     if rule_set is None:
         raise not_found("That rule file")
-    content = rule_set.versions[-1].content
+    save(session, layout, project, name, _appended(project, name, rule_set.versions[-1].content, text), None, note)
+
+
+def _appended(project: Project | None, name: str, content: str, text: str) -> str:
     if text in content:
-        return
+        return content
     if project and content == PROJECT_TEMPLATES[name]:
         # Only the title: the rest told the user what to write here. The starting text of global files is real rules.
         content = content.split("\n", 1)[0]
-    save(session, layout, project, name, f"{content.rstrip()}\n\n{text}\n".lstrip(), None, note)
+    return f"{content.rstrip()}\n\n{text}\n".lstrip()
+
+
+def apply(session: Session, layout: Layout, project: Project, changes: list[tuple[str, list[dict]]], note: str) -> dict[str, int]:
+    """Saves proposed changes, each a rule file with exact replacements, all or none. Returns the new version of each file."""
+    owners = {item.name: owner for owner in (None, project) for item in definitions(owner)}
+    for owner in (None, project):
+        ensure(session, layout, owner)
+    texts: dict[str, str] = {}
+    for file, edits in changes:
+        name = Path(file.strip()).name
+        if name not in owners:
+            raise invalid(f"{file} is not a rule file.", "Change the rule yourself, then send an answer.")
+        content = texts.get(name) or _find(session, owners[name], name).versions[-1].content
+        for edit in edits:
+            find, replace = (str(edit.get(key) or "").replace("\r\n", "\n") for key in ("find", "replace"))
+            if not find.strip():
+                content = _appended(owners[name], name, content, replace.strip()) if replace.strip() else content
+            elif content.count(find) == 1:
+                content = content.replace(find, replace)
+            else:
+                raise conflict(
+                    f"{name} no longer has the text that would be replaced." if find not in content else f"The text to replace is not unique in {name}.",
+                    "Nothing was changed. Edit the rule yourself, then send an answer.", "rule_changed",
+                )  # fmt: skip
+        texts[name] = content
+    for name, content in texts.items():
+        save(session, layout, owners[name], name, content, None, note)
+    return {name: _find(session, owners[name], name).versions[-1].number for name in texts}
 
 
 def problems(content: str, template: str) -> tuple[str, str]:

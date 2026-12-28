@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import media, plans
+from . import chains, media, plans
 from .models import Approval, Asset, AssetVersion, Project, Revision, Task, TaskExecution, VideoOutput
 from .paths import display_path
 from .runner import FINISHED
@@ -17,27 +17,37 @@ from .studio import Studio
 
 def task(studio: Studio, session: Session, t: Task, *, full: bool = False) -> dict:
     project = session.get(Project, t.project_id)
-    revision = session.scalar(select(Revision).where(Revision.task_id == t.id))
+    chain = chains.of(session, t)
+    first, t = chain[0], chain[-1]
+    ids = [c.id for c in chain]
+    revision = session.scalar(select(Revision).where(Revision.task_id == first.id))
+    number = chains.revision_number(session, revision) if revision else None
     out = {
-        "id": t.id, "project_id": t.project_id, "project_name": project.name, "type": t.type, "instruction": t.instruction,
+        "id": first.id, "project_id": t.project_id, "project_name": project.name, "type": t.type, "instruction": first.instruction,
         "target_format": t.target_format, "scope": t.scope, "scene_ref": t.scene_ref, "status": t.status,
         "status_detail": studio.runner.queue_reason(session, t) if t.status == "queued" else t.status_detail,
         "outcome": t.outcome, "summary": (t.result or {}).get("summary"), "error_code": t.error_code, "error_message": t.error_message,
-        "error_hint": t.error_hint, "recoverable": t.recoverable, "attempts": t.attempts, "parent_task_id": t.parent_task_id,
-        "revision": revision.number if revision else None, "created_at": t.created_at, "started_at": t.started_at, "finished_at": t.finished_at,
+        "error_hint": t.error_hint, "recoverable": t.recoverable, "attempts": sum(c.attempts for c in chain),
+        "parent_task_id": chains.number(session, first.parent_task_id), "revision": number,
+        "created_at": first.created_at, "started_at": t.started_at, "finished_at": t.finished_at,
         "active": t.status not in FINISHED, "can_resume": bool(t.session_id),
-        "planning": t.planning, "plan_task_id": t.plan_task_id, "plan_step": t.plan_step,
+        "planning": t.planning, "plan_task_id": chains.number(session, t.plan_task_id), "plan_step": t.plan_step,
     }  # fmt: skip
     if full:
         root = studio.library.root(project)
+        videos = session.scalars(select(VideoOutput).where(VideoOutput.task_id.in_(ids)).order_by(VideoOutput.id))
+        approvals = session.scalars(select(Approval).where(Approval.task_id.in_(ids)).order_by(Approval.id))
+        changes = [[{"path": o.path, "change": o.change, "size": o.size, "asset_id": o.asset_id} for o in c.outputs] for c in chain]
+        executions, before = [], 0
+        for c in chain:
+            executions += [{**execution(e, root), "attempt": before + e.attempt} for e in c.executions]
+            before += c.attempts
         out |= {
-            "result": t.result, "checks": t.checks, "rule_versions": t.rule_versions,
-            "outputs": [{"path": o.path, "change": o.change, "size": o.size, "asset_id": o.asset_id} for o in t.outputs],
-            "videos": [video(studio, session, v) for v in session.scalars(select(VideoOutput).where(VideoOutput.task_id == t.id).order_by(VideoOutput.id))],
-            "executions": [execution(e, root) for e in t.executions],
-            "approvals": [approval(session, a) for a in session.scalars(select(Approval).where(Approval.task_id == t.id).order_by(Approval.id))],
+            "task_ids": ids, "result": t.result, "checks": t.checks, "rule_versions": t.rule_versions,
+            "outputs": chains.merge_changes(changes), "videos": [video(studio, session, v) for v in videos], "executions": executions,
+            "approvals": [approval(session, a) for a in approvals], "answers": chains.answers(chain),
             "follow_ups": list(session.scalars(select(Task.id).where(Task.parent_task_id == t.id).order_by(Task.id))),
-            "revision_detail": revision_view(revision) if revision else None,
+            "revision_detail": {**revision_view(revision), "number": number} if revision else None,
             "plan": plans.view(session, plan) if (plan := t if t.planning else t.plan_task_id and session.get(Task, t.plan_task_id)) else None,
         }  # fmt: skip
     return out
@@ -49,6 +59,24 @@ def execution(e: TaskExecution, root: Path) -> dict:
         "command": e.command, "log_file": str(root / e.log_path) if e.log_path else None, "status": e.status, "exit_code": e.exit_code,
         "stderr": e.stderr_tail, "usage": e.usage, "cost_usd": e.cost_usd, "turns": e.turns, "started_at": e.started_at, "ended_at": e.ended_at,
     }  # fmt: skip
+
+
+def revisions(session: Session, project_id: int) -> list[dict]:
+    """Newest first."""
+    rows = session.scalars(select(Revision).where(Revision.project_id == project_id).order_by(Revision.number))
+    by_task = {r.task_id: r for r in rows}
+    firsts = session.scalars(select(Task).where(Task.id.in_(by_task), ~chains.IS_ANSWER))
+    listed = []
+    for number, first in enumerate(sorted(firsts, key=lambda t: by_task[t.id].number), 1):
+        chain = chains.of(session, first)
+        parts = [by_task[t.id] for t in chain if t.id in by_task]
+        listed.append({
+            **revision_view(parts[0]), "number": number, "status": chain[-1].status, "instruction": first.instruction,
+            "answers": [{"message": a["message"], "at": a["at"]} for a in chains.answers(chain)],
+            "summary": parts[-1].summary, "finished_at": parts[-1].finished_at,
+            "new_videos": [v for r in parts for v in r.new_videos], "changed_files": chains.merge_changes([r.changed_files for r in parts]),
+        })  # fmt: skip
+    return listed[::-1]
 
 
 def revision_view(r: Revision) -> dict:

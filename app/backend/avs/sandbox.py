@@ -68,11 +68,12 @@ def writable_dirs(project_dir: Path, target: str, scope: str) -> list[Path]:
 
 
 class TaskSandbox:
-    """Files for one attempt: control/ (read-only for Claude) and tmp/."""
+    """Files for one attempt: control/ (read-only for Claude) and tmp/, which a continued attempt takes over from the one before."""
 
-    def __init__(self, env: Env, layout: Layout, folder: Path, project_dir: Path, writable: list[Path], extra: list[str]) -> None:
+    def __init__(self, env: Env, layout: Layout, folder: Path, project_dir: Path, writable: list[Path], extra: list[str], *,
+                 tmp: Path | None = None, command_minutes: int = 60) -> None:  # fmt: skip
         self.env, self.layout, self.project_dir, self.writable = env, layout, project_dir, writable
-        self.control, self.tmp = folder / "control", folder / "tmp"
+        self.control, self.tmp, self.command_minutes = folder / "control", tmp or folder / "tmp", command_minutes
         for path in (self.control, self.tmp, self.tmp / "home"):
             path.mkdir(parents=True, exist_ok=True)
         self.extra = [str(check_readonly_path(p, layout)) for p in extra]
@@ -151,7 +152,7 @@ class TaskSandbox:
             "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
             "DISABLE_AUTOUPDATER": "1",
             "BASH_DEFAULT_TIMEOUT_MS": "600000",
-            "BASH_MAX_TIMEOUT_MS": "3600000",
+            "BASH_MAX_TIMEOUT_MS": str(self.command_minutes * 60_000),
             **marker,
         }
 

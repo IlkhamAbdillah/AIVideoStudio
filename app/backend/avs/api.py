@@ -13,10 +13,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from sqlalchemy import func, or_, select
 
-from . import __version__, diagnostics, global_library, media, rules, views
+from . import __version__, chains, diagnostics, global_library, media, rules, views
 from .activity import record
 from .errors import StudioError, invalid, not_found
-from .models import ActivityLog, Approval, Asset, Project, Revision, Task, TaskExecution, VideoOutput
+from .models import ActivityLog, Approval, Asset, Project, Task, VideoOutput
 from .paths import display_path, existing_file, inside, open_in_file_manager, pick_folder, scan
 from .runner import FINISHED
 from .schemas import (
@@ -37,6 +37,7 @@ from .schemas import (
     ReplyIn,
     RetryIn,
     RuleAddIn,
+    RuleChangesIn,
     RuleIn,
     TaskIn,
 )  # fmt: skip
@@ -154,7 +155,9 @@ def overview(studio: S) -> dict:
             ).order_by(Task.id.desc()).limit(200)
         ).all()  # fmt: skip
         # Only the newest task of a project matters here; later instructions replaced the older ones.
-        newest = dict(session.execute(select(Task.project_id, func.max(Task.id)).group_by(Task.project_id)).all())
+        # An answered task runs again, so the last start counts, not the number.
+        started = func.coalesce(Task.started_at, Task.created_at)
+        newest = dict(session.execute(select(Task.project_id, Task.id).order_by(started, Task.id)).all())
         attention = [t for t in attention if newest[t.project_id] == t.id]
         projects = session.scalars(
             select(Project).where(Project.deleted_at.is_(None), Project.archived_at.is_(None)).order_by(Project.updated_at.desc()).limit(8)
@@ -263,10 +266,7 @@ def scripts(project_id: int, studio: S) -> dict:
 def revisions(project_id: int, studio: S) -> dict:
     with studio.db.read() as session:
         studio.project(session, project_id)
-        rows = session.execute(
-            select(Revision, Task).join(Task, Task.id == Revision.task_id).where(Revision.project_id == project_id).order_by(Revision.number.desc())
-        ).all()
-        return {"revisions": [{**views.revision_view(r), "status": t.status, "instruction": t.instruction} for r, t in rows]}
+        return {"revisions": views.revisions(session, project_id)}
 
 
 @router.put("/projects/{project_id}/files", tags=["projects"], status_code=201)
@@ -315,7 +315,7 @@ def list_tasks(
     studio: S, project_id: int | None = None, state: Literal["active", "finished", "failed", "all"] = "all", limit: Limit = 50, offset: Offset = 0
 ) -> dict:
     with studio.db.read() as session:
-        where = [Task.project_id == project_id] if project_id else []
+        where = [~chains.IS_ANSWERED, *([Task.project_id == project_id] if project_id else [])]
         if state == "active":
             where.append(Task.status.not_in(FINISHED))
         elif state == "finished":
@@ -345,8 +345,8 @@ def get_task(task_id: int, studio: S) -> dict:
 @router.post("/tasks/{task_id}/cancel", tags=["tasks"])
 def cancel_task(task_id: int, studio: S) -> dict:
     with studio.db.read() as session:
-        studio.task(session, task_id)
-    studio.runner.cancel(task_id)
+        newest = studio.task(session, task_id).id
+    studio.runner.cancel(newest)
     return get_task(task_id, studio)
 
 
@@ -359,8 +359,14 @@ def retry_task(task_id: int, studio: S, body: RetryIn | None = None) -> dict:
 
 @router.post("/tasks/{task_id}/reply", tags=["tasks"], status_code=201)
 def reply(task_id: int, body: ReplyIn, studio: S) -> dict:
-    """Answer a finished task; creates a new task that continues the conversation."""
-    return get_task(studio.reply(task_id, body.message, body.request_key), studio)
+    """Answer a task that needs a decision, which then goes on. After any other end, a new task continues the conversation."""
+    return get_task(studio.reply(task_id, body.message, body.request_key, body.shared_files), studio)
+
+
+@router.post("/tasks/{task_id}/approve-rules", tags=["tasks"], status_code=201)
+def approve_rules(task_id: int, body: RuleChangesIn, studio: S) -> dict:
+    """Save rule changes that the task proposed, and let the task go on."""
+    return get_task(studio.approve_rules(task_id, body.conflicts, body.message, body.request_key), studio)
 
 
 @router.post("/tasks/{task_id}/plan/start", tags=["tasks"], status_code=201)
@@ -380,11 +386,12 @@ def stop_plan(task_id: int, studio: S) -> dict:
 def task_log(task_id: int, studio: S, attempt: int | None = None, after: int = -1, limit: Annotated[int, Query(ge=1, le=5000)] = 1000) -> dict:
     """Entries with a number above `after`. Without an attempt, the newest one."""
     with studio.db.read() as session:
-        task = studio.task(session, task_id)
-        attempt = attempt or max(task.attempts, 1)
+        chain = chains.of(session, studio.task(session, task_id))
+        attempt = attempt or max(sum(t.attempts for t in chain), 1)
+        task, own = chains.locate_attempt(chain, attempt)
+        attempts = range(1, sum(t.attempts for t in chain) + 1)
         root = studio.library.root(session.get(Project, task.project_id))
-        attempts = list(session.scalars(select(TaskExecution.attempt).where(TaskExecution.task_id == task_id).order_by(TaskExecution.id)))
-    path = root / "logs" / f"task-{task_id:06d}-attempt-{attempt}.jsonl"
+    path = root / "logs" / f"task-{task.id:06d}-attempt-{own}.jsonl"
     entries = []
     if path.is_file():
         with path.open(encoding="utf-8") as handle:

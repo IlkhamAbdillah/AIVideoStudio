@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 
 # Longer than the longest Blender run plus the longest wait for an approval; the app itself sets the real limits.
-TIMEOUT = 16 * 3600
+TIMEOUT = 40 * 3600
 
 
 def call(path, body=None):
@@ -83,11 +83,6 @@ def main():
     for item in (listing, copy):
         item.add_argument("--kind", choices=("sfx", "music"), required=True)
 
-    image = commands.add_parser("image", help="picture generation").add_subparsers(dest="action", required=True)
-    draw = image.add_parser("generate")
-    draw.add_argument("--workflow", required=True)
-    draw.add_argument("--out", required=True)
-
     blender = commands.add_parser("blender", help="run a script in Blender")
     blender.add_argument("--script", required=True)
     blender.add_argument("--out", required=True, help="folder for the results")
@@ -125,7 +120,7 @@ def main():
         out = call("/sound/list", {"kind": a.kind, "search": a.search})
     elif a.command == "sound":
         out = call("/sound/copy", {"kind": a.kind, "name": a.name, "out": relative(a.out)})
-    elif a.command == "blender":
+    else:
         out = call(
             "/blender",
             {
@@ -135,12 +130,6 @@ def main():
                 "values": a.values,
             },
         )
-    else:
-        with open(a.workflow, encoding="utf-8") as handle:
-            out = call(
-                "/image/generate",
-                {"request": json.load(handle), "out": relative(a.out)},
-            )
     print(json.dumps(out, indent=1, ensure_ascii=False))
     if a.command == "check" and not out["ok"]:
         sys.exit(1)

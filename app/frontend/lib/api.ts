@@ -29,24 +29,27 @@ export type Execution = {
   command: string[] | null; log_file: string | null; status: string; exit_code: number | null; stderr: string | null;
   usage: Record<string, number> | null; cost_usd: number | null; turns: number | null; started_at: string; ended_at: string | null;
 };
-export type RuleConflict = { rule_file: string; rule: string; conflict: string; proposed_change: string };
+export type RuleConflict = { rule_file: string; rule: string; conflict: string; proposed_change: string; edits?: { find: string; replace: string }[] };
 export type TaskResult = {
   outcome: string; summary: string; scope?: string; deliverables?: string[]; rules_checked?: string[]; rule_conflicts: RuleConflict[]; questions?: string[];
   consistency?: { checked: boolean; notes: string; issues: string[] };
 };
+export type Answer = { message: string; at: string; attempt: number; asked: { outcome: string | null; summary: string | null; questions: string[] | null; rule_conflicts: RuleConflict[] | null } };
 export type FileChange = { path: string; change: "created" | "modified" | "deleted"; size: number | null; asset_id?: number | null };
 export type VideoRef = { id: number; format: FormatKind; version: number };
 export type Revision = {
   id: number; number: number; task_id: number; kind: string; target_format: Target; summary: string; affected_files: string[]; base_videos: VideoRef[];
   new_videos: VideoRef[]; changed_files: FileChange[]; created_at: string; finished_at: string | null; status: string; instruction: string;
+  answers?: { message: string; at: string }[];
 };
 export type Approval = {
   id: number; task_id: number; project_id: number; project_name: string; tool: string; reason: string; detail: string; status: string;
   created_at: string; decided_at: string | null;
 };
 export type TaskDetail = Task & {
+  task_ids?: number[]; // with the later tasks that older projects made for answers
   result: TaskResult | null; checks: { name: string; ok: boolean; detail: string }[] | null; rule_versions: Record<string, number> | null;
-  outputs: FileChange[]; videos: Video[]; executions: Execution[]; approvals: Approval[]; follow_ups: number[]; revision_detail: Revision | null; plan: Plan | null;
+  outputs: FileChange[]; videos: Video[]; executions: Execution[]; approvals: Approval[]; answers?: Answer[]; follow_ups: number[]; revision_detail: Revision | null; plan: Plan | null;
 };
 export type LogEntry = { n: number; at: string; kind: string; text: string; tool?: string; detail?: string; truncated?: number };
 export type Asset = {
@@ -75,7 +78,7 @@ export type Activity = {
 };
 export type UsageLimits = { at: string; status?: string; unifiedWindows?: Record<string, { utilization: number; resetsAt: number }> };
 export type Preferences = {
-  max_concurrent_tasks: number; cpu_percent: number; task_timeout_minutes: number; idle_timeout_minutes: number; approval_timeout_minutes: number; auto_retry_transient: number;
+  max_concurrent_tasks: number; cpu_percent: number; task_timeout_minutes: number; command_timeout_minutes: number; idle_timeout_minutes: number; approval_timeout_minutes: number; auto_retry_transient: number;
   resume_interrupted: boolean; model: string; effort: string; max_budget_usd: number; allow_web: boolean; confirm_deletes: boolean; confirm_installs: boolean; confirm_blender: boolean; auto_approve: boolean; output_dir: string;
   version_copy_limit_mb: number; reconcile_seconds: number; extra_readonly_paths: string[];
 };
@@ -108,7 +111,7 @@ export type Cleanable = {
   key: "drafts" | "frames" | "caches" | "temporary" | "versions"; files: number; size: number; digest: string;
   folders: { path: string; files: number; size: number }[]; more_folders: number;
 };
-export type ProjectStorage = { size: number; files: number; cleanable: Cleanable[] };
+export type ProjectStorage = { size: number; temporary: number; files: number; cleanable: Cleanable[] };
 
 export class ApiError extends Error {
   constructor(message: string, public code: string, public status: number, public hint?: string) {

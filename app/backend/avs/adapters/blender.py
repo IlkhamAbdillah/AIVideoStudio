@@ -20,7 +20,7 @@ from .base import Adapter, Health
 from .local_tools import run
 
 INSTALLS = ("Program Files/Blender Foundation/*/blender.exe", "Program Files (x86)/Steam/steamapps/common/Blender/blender.exe")
-LIMIT_SECONDS = 55 * 60
+LIMIT_SECONDS = 24 * 3600  # a safety net: a run ends with the command that asked for it, which has its own limit
 PID_LINE = re.compile(r"^AVS_PID (\d+)", re.M)
 
 
@@ -79,9 +79,10 @@ os.path.join from args[0] and args[1], and write only into args[1]. The user app
 script and pass what changes (frame range, scene) as values; a changed script asks again. Blender starts with factory settings: set
 the engine, resolution and frame rate in the script. Use EEVEE: it renders on the graphics card. Use Cycles only when the look needs it,
 and then choose the graphics card as its device in the script; on the processor it is slow. Render image
-sequences and encode them with FFmpeg. One run may take {LIMIT_SECONDS // 60} minutes; split longer renders into frame ranges.
+sequences and encode them with FFmpeg. Let the script skip pictures that exist (or set `render.use_overwrite = False`), so that a render
+that was interrupted goes on where it stopped.
 Start one Blender run at a time, never several side by side: they share one computer and may have to wait for each other. Waiting counts
-towards the limit of your Bash call, so give that call the longest timeout (3600000).
+towards the limit of your Bash call, so give that call the longest timeout.
 Look at one test frame before rendering a whole scene."""
 
     def execute(
@@ -108,7 +109,7 @@ Look at one test frame before rendering a whole scene."""
                     problem = StudioError("stopped", "The task or its command has ended.", status=409)
                 elif time.monotonic() > end:
                     problem = StudioError(
-                        "blender_timeout", f"Blender was stopped after {LIMIT_SECONDS // 60} minutes.", status=504, hint="Render fewer frames per run."
+                        "blender_timeout", f"Blender was stopped after {LIMIT_SECONDS // 3600} hours.", status=504, hint="Render fewer frames per run."
                     )
                 if problem:
                     break

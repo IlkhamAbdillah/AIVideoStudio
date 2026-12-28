@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Copy, FolderOpen, Loader2, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { Check, ChevronRight, Copy, FolderOpen, Loader2, TriangleAlert } from "lucide-react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import {
@@ -17,10 +17,25 @@ export function PageHeader({ title, children, note }: { title: React.ReactNode; 
     <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
-        {note && <p className="mt-1 max-w-[70ch] text-muted-foreground">{note}</p>}
+        {note && <div className="mt-1 max-w-[70ch] text-muted-foreground">{note}</div>}
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </header>
+  );
+}
+
+/** A title that shows its text only after a click. Nothing of the text is visible before. */
+export function Fold({ title, children, className }: { title: React.ReactNode; children: React.ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className={cn("group flex max-w-full items-start gap-1 rounded text-left hover:text-foreground", className)}>
+        <ChevronRight className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground", open && "rotate-90")} aria-hidden />
+        <span className="min-w-0 break-words">{title}</span>
+      </button>
+      <div id={id} hidden={!open} className="mt-1 max-w-[80ch] pl-5 break-words whitespace-pre-wrap text-muted-foreground">{open && children}</div>
+    </>
   );
 }
 

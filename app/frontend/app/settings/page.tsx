@@ -99,8 +99,9 @@ function PreferencesForm({ saved }: { saved: Preferences }) {
           <Field label="Model" hint="Empty uses the default of your account. For example: opus, sonnet."><Input value={v.model} onChange={(e) => set({ model: e.target.value })} placeholder="Default" /></Field>
           <Field label="Effort"><NativeSelect value={v.effort} onChange={(e) => set({ effort: e.target.value })}>{[["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Very high"], ["max", "Maximum"]].map(([value, name]) => <NativeSelectOption key={value} value={value}>{name}</NativeSelectOption>)}</NativeSelect></Field>
           {number("max_budget_usd", "Spending limit per attempt, in US dollars", "Measured at API prices, also with a subscription. 0 means no limit.", { step: "any" })}
-          {number("task_timeout_minutes", "Time limit in minutes", "Waiting for your approval does not count.", { min: 1 })}
-          {number("idle_timeout_minutes", "Stop after silence, in minutes", "Long renders are silent, so keep this above your longest render.", { min: 1 })}
+          {number("task_timeout_minutes", "Time limit in minutes", "For the work of Claude. Running commands, such as renders, and waiting for your approval do not count.", { min: 1, max: 1440 })}
+          {number("command_timeout_minutes", "Longest command, in minutes", "The most that one command, such as a render, may take. Applies to tasks that start from now on.", { min: 10, max: 1440 })}
+          {number("idle_timeout_minutes", "Stop after silence, in minutes", "When Claude itself does not answer. Running commands do not count.", { min: 1 })}
           {number("max_concurrent_tasks", "Tasks at the same time", undefined, { min: 1, max: 8 })}
           {number("cpu_percent", "Processor share for tasks, in percent", "All tasks together stay within this part of the CPU, so the computer stays usable. Lower is slower. Applies to tasks that start from now on.", { min: 10, max: 100 })}
           {number("auto_retry_transient", "Automatic retries", "Only when the Claude service was temporarily unavailable.", { max: 5 })}

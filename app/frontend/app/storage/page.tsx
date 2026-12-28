@@ -14,7 +14,7 @@ const GROUPS: Record<Cleanable["key"], [string, string]> = {
   drafts: ["Draft videos", "Test renders. Finished videos are not included."],
   frames: ["Animation frames", "Single pictures of animations. Changing such a scene later means rendering it again."],
   caches: ["Packages and caches", "For example node_modules. Claude asks to install them again when they are needed."],
-  temporary: ["Temporary files of tasks", "Left over from ended tasks."],
+  temporary: ["Temporary files of tasks", "Left over from ended tasks, outside the project folder. A task that you continue later can no longer use them."],
   versions: ["Earlier versions of files", "You can no longer go back to them. Current files and finished videos stay."],
 };
 const PHASE: Record<Move["phase"], string> = { counting: "Counting files", copying: "Copying", checking: "Checking the copy", finishing: "Removing the original", done: "Done" };
@@ -29,7 +29,7 @@ export default function StoragePage() {
   const spare = disk?.wsl_disk ? disk.wsl_disk.size - disk.wsl_disk.used : 0;
   return (
     <>
-      <PageHeader title="Storage" note="See what each project uses, delete what is no longer needed, and keep projects you have finished on another drive." />
+      <PageHeader title="Storage" note="See how large each project folder is, delete what is no longer needed, and keep projects you have finished on another drive." />
       {!data || !disk ? <Loading /> : (
         <div className="space-y-8">
           <Panel className="space-y-2 p-5">
@@ -66,7 +66,10 @@ function Row({ p, overview }: { p: StorageOverview["projects"][number]; overview
           <Link href={`/project?id=${p.id}`} className="font-medium hover:underline">{p.name}</Link>
           <p className="text-xs text-muted-foreground">{p.stored ? "Stored on another drive" : "In the workspace"}{p.archived && ", archived"}</p>
         </div>
-        <span className="tabular-nums">{busy ? "" : data ? bytes(data.size) : error ? "Unknown" : "Measuring…"}</span>
+        <div className="text-right tabular-nums">
+          <p>{busy ? "" : data ? bytes(data.size) : error ? "Unknown" : "Measuring…"}</p>
+          {!busy && !!data?.temporary && <p className="text-xs text-muted-foreground">and {bytes(data.temporary)} temporary files of tasks</p>}
+        </div>
         {!p.stored && <Button size="sm" variant="outline" disabled={busy || !data?.cleanable.length} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight className={open ? "rotate-90" : ""} /> Clean up{cleanable > 0 && ` (${bytes(cleanable)})`}</Button>}
         <Button size="sm" variant="outline" disabled={busy || !!sending || (!p.stored && !!overview.store_problem)} onClick={() => setAsking(true)}>{p.stored ? "Move back" : "Move to drive"}</Button>
       </div>

@@ -23,6 +23,7 @@ from ..errors import StudioError
 from .base import Health, VoiceProvider
 
 WAIT_SECONDS = 900
+LIST_SECONDS = 300  # the first list of a large sound folder on a Windows drive takes minutes; later ones are quick
 SIBLING = REPO.parent / "ttsStudio"
 
 
@@ -195,16 +196,16 @@ class VoiceStudio(VoiceProvider):
 
     def sounds(self, kind: str, search: str = "") -> list[dict]:
         if self._use_api():
-            data = self._http("GET", f"/sounds/{kind}", params={"search": search} if search else {}).json()
+            data = self._http("GET", f"/sounds/{kind}", params={"search": search} if search else {}, timeout=LIST_SECONDS).json()
         else:
-            data = self._command(kind, "list", *(["--search", search] if search else []))
+            data = self._command(kind, "list", *(["--search", search] if search else []), timeout=LIST_SECONDS)
         # Paths stay out: they are outside the project, and the task copies sounds by name.
         return [{k: v for k, v in s.items() if "path" not in k and "folder" not in k} for s in data.get("items", [])]
 
     def copy_sound(self, kind: str, name: str, target: Path) -> None:
         if self._use_api():
             return self._download(f"/sounds/{kind}/file", {"name": name}, target)
-        found = next((s for s in self._command(kind, "list").get("items", []) if s.get("name") == name), None)
+        found = next((s for s in self._command(kind, "list", timeout=LIST_SECONDS).get("items", []) if s.get("name") == name), None)
         if not found or not found.get("path"):
             raise StudioError("voice_not_found", f"There is no stored sound named {name}.", status=404)
         shutil.copyfile(found["path"], target)
@@ -216,5 +217,6 @@ class VoiceStudio(VoiceProvider):
   studio voice list
   studio voice generate --text-file scripts/scene_001.txt --voice VOICE_ID --language en-US --style "warm, curious" --out assets/audio/scene_001_v1.wav
   studio sound list --kind sfx|music [--search whoosh]
+    There can be thousands of sounds, so always search. Without --search the first call can take minutes.
   studio sound copy --kind sfx --name whoosh.wav --out assets/sfx/whoosh.wav
 Text is spoken word for word (at most 8,000 characters). Directions go in --style. --pace is slow, normal or fast."""

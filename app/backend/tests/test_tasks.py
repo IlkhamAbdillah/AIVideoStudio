@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from conftest import alive, ffmpeg_command, make_video
 
-from avs.models import Task
+from avs.models import Revision, Task
 
 
 def test_vertical_slice(app):
@@ -91,13 +91,153 @@ def test_rule_conflict_needs_the_user_and_can_be_answered(app):
     assert task["status"] == "needs_input" and task["result"]["rule_conflicts"] == [conflict]
     assert app.get(f"/projects/{project['id']}")["status"] == "needs_input"
     answer = app.post(f"/tasks/{task['id']}/reply", {"message": "Use orange instead"}, 201)
+    assert answer["id"] == task["id"], "the task that asked goes on"
     answer = app.wait(answer)
-    assert answer["status"] == "completed" and answer["parent_task_id"] == task["id"]
-    assert answer["executions"][0]["mode"] == "resume"
-    assert answer["executions"][0]["session_id"] == task["executions"][0]["session_id"]
+    assert answer["status"] == "completed" and answer["follow_ups"] == [] and answer["result"]["rule_conflicts"] == []
+    assert [e["mode"] for e in answer["executions"]] == ["fresh", "resume"]
+    assert len({e["session_id"] for e in answer["executions"]}) == 1
+    said = answer["answers"][0]
+    assert said["message"] == "Use orange instead" and said["asked"]["rule_conflicts"] == [conflict] and "request_key" not in said
+    prompt = (app.root / f"task_data/task-{task['id']:06d}/attempt-2/control/prompt.md").read_text()
+    assert "Use orange instead" in prompt and "Make it red" not in prompt
     # A conflict that is reported together with "completed" is not hidden either.
     task = app.run(project, f"[[result {json.dumps({'rule_conflicts': [conflict]})}]]")
     assert task["status"] == "needs_input"
+
+
+ASK = json.dumps({"outcome": "needs_confirmation", "summary": "Which one?", "questions": ["Cat or dog?"]})
+
+
+def test_questions_and_answers_stay_in_one_revision(app):
+    project = app.project()
+    task = app.run(project, f"Pet [[write work/a.md|a]] [[result {ASK}]]", type="scene_revision")
+    path = f"/tasks/{task['id']}/reply"
+    body = {"message": f"Cat [[write work/b.md|b]] [[result {ASK}]]", "request_key": "one"}
+    app.post(path, body, 201)
+    app.until(lambda: app.get(f"/tasks/{task['id']}")["attempts"] == 2 and app.get(f"/tasks/{task['id']}")["status"] == "needs_input")
+    assert app.post(path, body, 201)["status"] == "needs_input", "a late second click does not answer the next question"
+    app.post(path, {"message": "Black [[write work/c.md|c]]"}, 201)
+    done = app.wait(task["id"], ("completed",))
+    assert done["revision"] == 1 and len(done["answers"]) == 2 and done["attempts"] == 3 and app.get("/tasks")["total"] == 1
+    (revision,) = app.get(f"/projects/{project['id']}/revisions")["revisions"]
+    assert revision["number"] == 1 and revision["status"] == "completed" and len(revision["answers"]) == 2
+    assert [c["path"] for c in revision["changed_files"]] == ["work/a.md", "work/b.md", "work/c.md"]
+    assert [p.name for p in (app.folder(project) / "revisions").iterdir()] == ["revision-001.json"]
+    assert app.run(project, "Next", type="scene_revision")["revision"] == 2
+
+
+def test_starting_over_after_an_answer_keeps_the_decision(app):
+    task = app.run(app.project(), f"Pet [[unless work/no|result {ASK}]]")
+    app.post(f"/tasks/{task['id']}/reply", {"message": "Dog [[exit 3]]"}, 201)
+    app.wait(task["id"], ("failed",))
+    for mode, attempt in (("fresh", 3), ("resume", 4)):
+        app.post(f"/tasks/{task['id']}/retry", {"mode": mode})
+        app.until(lambda n=attempt: (t := app.get(f"/tasks/{task['id']}"))["attempts"] == n and not t["active"])
+        prompt = (app.root / f"task_data/task-{task['id']:06d}/attempt-{attempt}/control/prompt.md").read_text()
+        assert "Cat or dog?" in prompt and "Dog" in prompt and "Do not ask again" in prompt
+
+
+def test_older_answers_that_were_revisions_are_shown_as_one(app):
+    project = app.project()
+    with app.studio.db.write() as session:
+        parent = None
+        for number, status in enumerate(("needs_input", "needs_input", "completed", "completed"), 1):
+            task = Task(project_id=project["id"], type="scene_revision", instruction=f"said {number}", target_format="long", status=status, attempts=1,
+                        parent_task_id=parent if number < 4 else None)  # fmt: skip
+            session.add(task)
+            session.flush()
+            parent = task.id
+            log = app.folder(project) / "logs" / f"task-{task.id:06d}-attempt-1.jsonl"
+            log.write_text(json.dumps({"n": 0, "at": "2026-01-01T00:00:00Z", "kind": "phase", "text": f"log {number}"}) + "\n")
+            session.add(Revision(project_id=project["id"], task_id=task.id, number=number, kind=task.type, target_format="long",
+                                 summary=f"did {number}", changed_files=[{"path": f"work/{number}", "change": "created", "size": 1}]))  # fmt: skip
+    last, first = app.get(f"/projects/{project['id']}/revisions")["revisions"]
+    assert last["number"] == 2 and last["answers"] == []
+    assert (first["number"], first["status"], first["instruction"], first["summary"]) == (1, "completed", "said 1", "did 3")
+    assert [a["message"] for a in first["answers"]] == ["said 2", "said 3"] and len(first["changed_files"]) == 3
+    tasks = sorted(app.get("/tasks")["tasks"], key=lambda t: t["id"])
+    assert [(t["revision"], t["status"], t["instruction"]) for t in tasks] == [(1, "completed", "said 1"), (2, "completed", "said 4")]
+    assert app.get("/tasks")["total"] == 2 and app.get("/tasks?state=failed")["total"] == 0
+    root = tasks[0]["id"]
+    assert first["task_id"] == root
+    for number in (root, root + 1, root + 2):  # links to the old tasks lead to the whole one
+        shown = app.get(f"/tasks/{number}")
+        assert shown["id"] == root and shown["task_ids"] == [root, root + 1, root + 2] and shown["attempts"] == 3
+        assert [(a["message"], a["attempt"]) for a in shown["answers"]] == [("said 2", 1), ("said 3", 2)]
+        assert [app.get(f"/tasks/{number}/log?attempt={n}")["entries"][0]["text"] for n in (1, 2, 3)] == ["log 1", "log 2", "log 3"]
+    new = app.wait(app.post(f"/tasks/{root}/reply", {"message": "Again"}, 201))
+    assert new["parent_task_id"] == root and new["type"] == "general", "it follows the newest part, which is completed"
+    assert app.run(project, "Next", type="scene_revision")["revision"] == 3
+    names = sorted(p.name for p in (app.folder(project) / "revisions").iterdir())
+    assert names == ["revision-005.json"], "a file of an earlier revision is never written again"
+
+
+def test_an_open_question_of_an_older_chain_goes_on_in_place(app):
+    project = app.project()
+    asked = app.run(project, f"First [[result {ASK}]]")
+    with app.studio.db.write() as session:
+        old = session.get(Task, asked["id"])
+        child = Task(project_id=old.project_id, type=old.type, instruction="Second", target_format=old.target_format, status="needs_input",
+                     parent_task_id=old.id, session_id=old.session_id, attempts=1, result=old.result)  # fmt: skip
+        session.add(child)
+    assert app.get(f"/tasks/{asked['id']}")["status"] == "needs_input" and app.get("/tasks")["total"] == 1
+    done = app.wait(app.post(f"/tasks/{asked['id']}/reply", {"message": "Third [[exit 3]]"}, 201))
+    assert done["id"] == asked["id"] and done["status"] == "failed" and [a["message"] for a in done["answers"]] == ["Second", "Third [[exit 3]]"]
+    app.post(f"/tasks/{asked['id']}/retry", {"mode": "resume"})
+    app.until(lambda: (t := app.get(f"/tasks/{asked['id']}"))["attempts"] == 4 and not t["active"])
+
+
+def rule_text(app, project, name) -> str:
+    files = app.get(f"/projects/{project['id']}/rules")
+    return next(r["content"] for r in files["project"] + files["global"] if r["name"] == name)
+
+
+def proposal(file, find, replace) -> dict:
+    return {
+        "rule_file": file,
+        "rule": "Old",
+        "conflict": "Asked for more",
+        "proposed_change": f"New text for {file}",
+        "edits": [{"find": find, "replace": replace}],
+    }
+
+
+def test_proposed_rule_changes_are_saved_with_one_click(app):
+    project = app.project()
+    url = f"/projects/{project['id']}/rules"
+    app.call("PUT", url, json={"name": "SCENE_INSTRUCTIONS.md", "content": "# Scenes\n- Nana: sits on the roof.\n- Scene 13: buffering."})
+    result = {"outcome": "needs_confirmation", "rule_conflicts": [
+        proposal("SCENE_INSTRUCTIONS.md", "- Nana: sits on", "- Nana: stands on"),
+        proposal("SCENE_INSTRUCTIONS.md", "- Scene 13: buffering.", ""),
+        proposal("GLOBAL_RULES.md", "", "- Blue is fine."),
+    ]}  # fmt: skip
+    task = app.run(project, f"Change it [[result {json.dumps(result)}]]")
+    before = rule_text(app, project, "GLOBAL_RULES.md")
+    path = f"/tasks/{task['id']}/approve-rules"
+    app.post(path, {"conflicts": [7]}, 422)
+    body = {"conflicts": [0, 1], "message": "Go on [[system Nana: stands on]]", "request_key": "k"}
+    answer = app.post(path, body, 201)
+    assert app.post(path, body, 201)["id"] == answer["id"], "a second click does nothing"
+    assert rule_text(app, project, "SCENE_INSTRUCTIONS.md").strip() == "# Scenes\n- Nana: stands on the roof."
+    assert (app.folder(project) / "SCENE_INSTRUCTIONS.md").read_text().strip() == "# Scenes\n- Nana: stands on the roof."
+    assert rule_text(app, project, "GLOBAL_RULES.md") == before, "a change that was not chosen is not saved"
+    answer = app.wait(answer)
+    assert answer["id"] == task["id"] and answer["status"] == "completed" and answer["executions"][-1]["mode"] == "resume"
+    assert "I did not approve" in answer["answers"][0]["message"] and "message: known" in app.log(answer)
+    app.post(path, {"conflicts": [2]}, 409)
+
+
+def test_rule_changes_that_do_not_fit_change_nothing(app):
+    project = app.project()
+    app.call("PUT", f"/projects/{project['id']}/rules", json={"name": "PROJECT_RULES.md", "content": "one\ntwo two"})
+    for edits in ([("one", "1"), ("gone", "x")], [("one", "1"), ("two", "2")]):
+        conflicts = [proposal("PROJECT_RULES.md", *edit) for edit in edits]
+        task = app.run(project, f"Try [[result {json.dumps({'outcome': 'needs_confirmation', 'rule_conflicts': conflicts})}]]")
+        app.post(f"/tasks/{task['id']}/approve-rules", {"conflicts": [0, 1]}, 409)
+        assert rule_text(app, project, "PROJECT_RULES.md") == "one\ntwo two" and app.get(f"/tasks/{task['id']}")["answers"] == []
+    outside = [proposal("../../config/access_key", "", "x")]
+    task = app.run(project, f"Out [[result {json.dumps({'outcome': 'needs_confirmation', 'rule_conflicts': outside})}]]")
+    app.post(f"/tasks/{task['id']}/approve-rules", {"conflicts": [0]}, 422)
 
 
 def test_failure_is_inspectable_and_retry_continues(app):
@@ -151,6 +291,37 @@ def test_timeout(app):
     assert task["status"] == "failed" and task["error_code"] == "timeout" and task["recoverable"]
 
 
+def test_the_time_of_commands_does_not_count(app):
+    """Neither towards the time limit nor as silence, so that a long render is not cut off."""
+    app.studio._preferences = app.studio.preferences().model_copy(update={"task_timeout_minutes": 0.05, "idle_timeout_minutes": 0.05})
+    task = app.run(app.project(), "[[bash sleep 6]] [[write work/after.md|x]]")
+    assert task["status"] == "completed", task["error_message"]
+    assert app.run(app.project("Other"), "[[bash sleep 1]] [[sleep 60]]")["error_code"] in ("timeout", "idle_timeout")
+
+
+def test_command_limit_is_given_to_claude(app):
+    app.call("PUT", "/settings", json={"values": {"command_timeout_minutes": 90}})
+    task = app.run(app.project(), "[[bash echo limit $BASH_MAX_TIMEOUT_MS]]")
+    assert "limit 5400000" in app.log(task)
+    assert "5,400,000 ms" in (app.root / f"task_data/task-{task['id']:06d}/attempt-1/control/system_prompt.md").read_text()
+
+
+def test_temporary_folder_and_library_can_be_looked_at_and_survive_an_interruption(app):
+    (app.studio.layout.global_library / "styles/look.md").write_text("LIBRARY-TEXT")
+    project = app.project()
+    task = app.run(project, f"[[once bash echo CHECK-PICTURE > $TMPDIR/a.txt]] [[once exit 3]] [[read $TMPDIR/a.txt]]"
+                            f"[[read {app.studio.layout.global_library}/styles/look.md]]")  # fmt: skip
+    assert task["status"] == "failed"
+    app.post(f"/tasks/{task['id']}/retry", {"mode": "resume"})
+    log = app.log(app.wait(task["id"], ("completed",)))
+    assert "CHECK-PICTURE" in log and "LIBRARY-TEXT" in log
+    control = app.root / f"task_data/task-{task['id']:06d}/attempt-2/control"
+    assert "still holds what the last attempt left" in (control / "prompt.md").read_text()
+    app.post(f"/tasks/{task['id']}/reply", {"message": f"[[write {app.studio.layout.global_library}/styles/no.md|x]]"}, 201)
+    app.until(lambda: not app.get("/tasks?state=active")["tasks"])
+    assert not (app.studio.layout.global_library / "styles/no.md").exists()
+
+
 def test_locks_and_order(app):
     project, other = app.project(), app.project("Other")
     slow = app.task(project, "[[sleep 100]] first")
@@ -173,6 +344,16 @@ def test_single_format_tasks_run_side_by_side_without_touching_shared_files(app)
     assert [o["path"] for o in one["outputs"]] == ["long_form/scenes/a.md"]
     assert [o["path"] for o in two["outputs"]] == ["shorts/scenes/a.md"]
     assert app.log(one).count("Permission denied") == 2
+
+
+def test_an_answer_can_open_the_shared_files(app):
+    project = app.project()
+    task = app.run(project, "[[bash echo x > scripts/no.md]]", target_format="long", scope="format")
+    assert "limited to one format" in (app.root / f"task_data/task-{task['id']:06d}/attempt-1/control/prompt.md").read_text()
+    closed = app.wait(app.post(f"/tasks/{task['id']}/reply", {"message": "Again [[bash echo x > scripts/no.md]]"}, 201))
+    assert closed["outputs"] == []
+    opened = app.wait(app.post(f"/tasks/{task['id']}/reply", {"message": "Now [[bash echo x > scripts/yes.md]]", "shared_files": True}, 201))
+    assert [o["path"] for o in opened["outputs"]] == ["scripts/yes.md"]
 
 
 def test_no_duplicates(app):

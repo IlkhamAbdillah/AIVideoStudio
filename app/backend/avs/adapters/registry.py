@@ -15,14 +15,13 @@ from ..db import Database
 from ..errors import StudioError, not_found
 from ..models import Integration, now
 from ..sandbox import python
-from .base import Adapter, Health, ImageProvider, VoiceProvider
+from .base import Adapter, Health
 from .blender import Blender
-from .comfyui import ComfyUI
 from .local_tools import CommandTool, FFmpeg, optional_tools
 from .voice_studio import VoiceStudio
 
 log = logging.getLogger("avs.adapters")
-CONFIGURABLE = {"voice_studio": {"url", "transport"}, "comfyui": {"url"}}
+CONFIGURABLE = {"voice_studio": {"url", "transport"}}
 
 
 class Registry:
@@ -34,7 +33,6 @@ class Registry:
         for adapter in (
             FFmpeg(),
             VoiceStudio(env, lambda: self.config("voice_studio")),
-            ComfyUI(env, lambda: self.config("comfyui")),
             Blender(env.blender_bin),
             *optional_tools(python()),
             *self._custom(layout),
@@ -127,6 +125,5 @@ class Registry:
         for name, adapter in self.adapters.items():
             if isinstance(adapter, kind) and self.health(name).usable:
                 return adapter
-        label = {VoiceProvider: "voice", ImageProvider: "image"}[kind]
-        raise StudioError(f"no_{label}_provider", f"No {label} provider is available right now.", status=503,
+        raise StudioError(f"no_{kind.kind}_provider", f"No {kind.kind} provider is available right now.", status=503,
                           hint="Tell the user to check the Integrations page.")  # fmt: skip

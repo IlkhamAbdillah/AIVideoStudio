@@ -92,6 +92,7 @@ class Task(Base):
     planning: Mapped[bool] = mapped_column(default=False)  # reads and plans, makes nothing; its result holds the plan
     plan_task_id: Mapped[int | None]  # the planning task this one carries out a step of
     plan_step: Mapped[int | None]  # from 1
+    answers: Mapped[list | None]  # what the user decided when the task asked: message, at, attempt, asked, request_key
     plan_until: Mapped[int | None]  # on the planning task: steps up to this one start by themselves
     not_before: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=now)

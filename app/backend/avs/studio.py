@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import global_library, plans, rules
+from . import chains, context, global_library, plans, rules
 from .activity import record
 from .adapters.registry import Registry
 from .chat import Chats
@@ -269,7 +269,8 @@ class Studio:
                 raise conflict(f"Task {twin.id} with the same instruction is already waiting or running.", code="duplicate_task")
             task = Task(
                 project_id=project_id, type=data.type, instruction=data.instruction, target_format=data.target_format,
-                scope=data.scope, scene_ref=data.scene_ref, request_key=data.request_key,
+                # A production writes scripts, sound and pictures, so it always needs the shared folders.
+                scope="project" if data.type == "production" else data.scope, scene_ref=data.scene_ref, request_key=data.request_key,
                 planning=data.type == "production",  # always: the user sees a plan before anything is made
             )  # fmt: skip
             self._add_task(session, project, task, data.affected_files)
@@ -304,7 +305,7 @@ class Studio:
         task = session.get(Task, task_id)
         if task is None:
             raise not_found("The task")
-        return task
+        return chains.newest(session, task)
 
     def retry_task(self, task_id: int, mode: str) -> None:
         with self.db.write() as session:
@@ -319,33 +320,90 @@ class Studio:
     def _requeue(session: Session, task: Task, mode: str) -> None:
         task.status, task.status_detail, task.cancel_requested, task.finished_at = "queued", "", False, None
         task.next_mode = "resume" if mode == "resume" and task.session_id else "fresh"
+        if task.type == "production":
+            task.scope = "project"  # older ones could be limited to a format, and then had no place for scripts and sound
         record(session, "task", f"Task {task.id} queued again ({task.next_mode}).", project_id=task.project_id, task_id=task.id)
 
-    def reply(self, task_id: int, message: str, request_key: str | None) -> int:
-        """Answer a finished task. A new task continues the same Claude session."""
+    def reply(self, task_id: int, message: str, request_key: str | None, shared_files: bool = False) -> int:
+        """Answers a task that needs a decision, which then goes on. After any other end, a new task continues the Claude session."""
         with self.db.write() as session:
-            if request_key and (old := session.scalar(select(Task).where(Task.request_key == request_key))):
-                return old.id
-            parent = self.task(session, task_id)
-            project = self.project(session, parent.project_id)
-            if parent.status not in FINISHED:
-                raise conflict("This task has not ended yet.")
-            if project.archived_at:
-                raise conflict("This project is archived.")
-            # An answer continues the open work. A message after completed work is a new, general request.
-            still_open = parent.status != "completed"
-            kind = parent.type if still_open else "general"
-            task = Task(
-                project_id=project.id, type=kind, instruction=message, target_format=parent.target_format, scope=parent.scope,
-                scene_ref=parent.scene_ref, parent_task_id=parent.id, session_id=parent.session_id, request_key=request_key,
-                next_mode="resume" if parent.session_id else "fresh", planning=still_open and parent.planning,
-                plan_task_id=parent.plan_task_id if still_open else None, plan_step=parent.plan_step if still_open else None,
-            )  # fmt: skip
-            if parent.status == "planned":
-                parent.status = "completed"  # the new plan takes its place
-            self._add_task(session, project, task, [])
+            if (old := self._sent_before(session, task_id, request_key)) is not None:
+                return old
+            task, project = self._answerable(session, task_id)
+            if task.status == "needs_input":
+                self._answer(session, task, project, message, request_key, shared_files)
+            else:
+                task = self._follow_up(session, task, project, message, request_key, shared_files)
         self._queued(task)
         return task.id
+
+    def approve_rules(self, task_id: int, chosen: list[int], message: str, request_key: str | None) -> int:
+        """Saves rule changes that a task proposed, exactly as the user saw them, and lets the task go on."""
+        with self.db.write() as session:
+            if (old := self._sent_before(session, task_id, request_key)) is not None:
+                return old
+            task, project = self._answerable(session, task_id)
+            if task.status != "needs_input":
+                raise conflict("This task no longer waits for a decision.")
+            self.storage.require_workspace(project)  # before a rule file is written
+            proposed = (task.result or {}).get("rule_conflicts") or []
+            if any(n >= len(proposed) or not proposed[n].get("edits") for n in chosen):
+                raise invalid("This change has no exact text that could be saved.", "Change the rule yourself, then send an answer.")
+            approved = [c for n, c in enumerate(proposed) if n in chosen]
+            refused = [c for n, c in enumerate(proposed) if n not in chosen]
+            changed = rules.apply(session, self.layout, project, [(c["rule_file"], c["edits"]) for c in approved], f"Proposed by task {task.id}")
+            self._answer(session, task, project, context.rules_approved(changed, approved, refused, message), request_key)
+        self.library.sync_project(project.id, final=True)
+        self.bus.publish("rules", project_id=project.id)
+        self._queued(task)
+        return task.id
+
+    def _sent_before(self, session: Session, task_id: int, request_key: str | None) -> int | None:
+        """The task that a repeated request already reached."""
+        if not request_key:
+            return None
+        task = self.task(session, task_id)
+        if any(a["request_key"] == request_key for a in task.answers or []):
+            return task.id
+        return session.scalar(select(Task.id).where(Task.request_key == request_key))
+
+    def _answerable(self, session: Session, task_id: int) -> tuple[Task, Project]:
+        task = self.task(session, task_id)
+        project = self.project(session, task.project_id)
+        if task.status not in FINISHED:
+            raise conflict("This task has not ended yet.")
+        if project.archived_at:
+            raise conflict("This project is archived.")
+        return task, project
+
+    def _answer(self, session: Session, task: Task, project: Project, message: str, request_key: str | None, shared_files: bool = False) -> None:
+        """The answer stays with the question, and the same task goes on. So a revision keeps its number."""
+        self.storage.require_workspace(project)
+        asked = {k: (task.result or {}).get(k) for k in ("outcome", "summary", "questions", "rule_conflicts")}
+        answer = {"message": message, "at": now().isoformat(), "attempt": task.attempts, "asked": asked, "request_key": request_key}
+        task.answers = [*(task.answers or []), answer]
+        task.outcome, task.result, task.checks, task.auto_retries = None, None, None, 0
+        if shared_files:
+            task.scope = "project"
+        if revision := session.scalar(select(Revision).where(Revision.task_id == task.id)):
+            revision.finished_at = None
+        project.updated_at = now()
+        self._requeue(session, task, "resume")
+
+    def _follow_up(self, session: Session, parent: Task, project: Project, message: str, request_key: str | None, shared_files: bool) -> Task:
+        # A message after completed work is a new, general request. Otherwise it continues the open work, for example as a new plan.
+        still_open = parent.status != "completed"
+        task = Task(
+            project_id=project.id, type=parent.type if still_open else "general", instruction=message, target_format=parent.target_format,
+            scope="project" if shared_files or parent.type == "production" else parent.scope, scene_ref=parent.scene_ref,
+            parent_task_id=parent.id, session_id=parent.session_id, request_key=request_key,
+            next_mode="resume" if parent.session_id else "fresh", planning=still_open and parent.planning,
+            plan_task_id=parent.plan_task_id if still_open else None, plan_step=parent.plan_step if still_open else None,
+        )  # fmt: skip
+        if parent.status == "planned":
+            parent.status = "completed"  # the new plan takes its place
+        self._add_task(session, project, task, [])
+        return task
 
     # ---- plans ----
 
@@ -359,7 +417,7 @@ class Studio:
                 raise conflict("This project is archived.", "Restore it before giving new instructions.")
             task = plans.task_of(session, plan, number)
             if task and task.status == "needs_input":
-                raise conflict(f"Step {number} needs your decision first.", f"Answer it in task {task.id}.")
+                raise conflict(f"Step {number} needs your decision first.", f"Answer it in task {chains.number(session, task.id)}.")
             plan.plan_until, plan.status = until, "completed"
             if task is None:
                 task = plans.step_task(session, plan, number)

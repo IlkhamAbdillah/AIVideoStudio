@@ -25,7 +25,7 @@ class Health:
 class Adapter(ABC):
     name: str
     title: str
-    kind: str  # voice | image | animation | composition | rendering | inspection
+    kind: str  # voice | animation | composition | rendering | inspection
     about: str = ""
 
     @abstractmethod
@@ -64,11 +64,3 @@ class VoiceProvider(Adapter):
 
     def copy_sound(self, kind: str, name: str, target: Path) -> None:
         raise NotImplementedError
-
-
-class ImageProvider(Adapter):
-    kind = "image"
-
-    @abstractmethod
-    def generate(self, *, request: dict, target: Path) -> dict:
-        """Write one image to `target`. The form of `request` is provider specific."""

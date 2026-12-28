@@ -37,6 +37,7 @@ npx playwright test
 - Every path from outside goes through `inside()` in `paths.py`. Windows paths go through `linux_path()` and `windows_path()`.
 - Use only Claude Code options that `claude --help` lists, and add new ones to the check in `claude_cli.py`.
 - A program that a task starts outside the sandbox (as Blender on Windows) needs an approval that shows exactly what will run.
+- A task never changes a rule. It proposes exact replacements, and only the user's click saves them (`Studio.approve_rules`).
 - The project chat must stay unable to write, run commands or start tasks. Only the user sends instructions.
 - A new production only plans. Its steps start when the user says so, never by themselves.
 - A setting that gives tasks more freedom must ask for confirmation in `save_preferences`.

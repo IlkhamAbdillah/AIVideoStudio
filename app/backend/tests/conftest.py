@@ -33,7 +33,6 @@ class App:
         self.root = root
         self.options = {
             "voice_url": "http://127.0.0.1:9",
-            "comfyui_url": "http://127.0.0.1:9",
             "voice_cli": "/nonexistent",
             "blender_bin": "/nonexistent",
             **env,

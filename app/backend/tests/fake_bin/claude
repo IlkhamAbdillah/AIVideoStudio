@@ -21,7 +21,7 @@ import sys
 import time
 
 FLAGS = """--print --output-format --verbose --restricted --tools --settings --permission-mode --strict-mcp-config
---permission-prompts --json-schema --append-system-prompt[-file] --system-prompt-snapshot --resume --max-budget-usd --effort --model
+--permission-prompts --json-schema --append-system-prompt[-file] --system-prompt-snapshot --resume --max-budget-usd --effort --model --add-dir
 --include-partial-messages"""
 args = sys.argv[1:]
 if args == ["--version"]:
@@ -50,6 +50,12 @@ prompt = sys.stdin.read()
 session = value("--resume") or f"session-{os.getpid()}"
 emit(type="system", subtype="init", session_id=session, model=value("--model") or "fake-model")
 counter, answer = 0, []
+folders = [pathlib.Path.cwd().resolve()]
+if "--add-dir" in args:  # takes every word up to the next option
+    for word in args[args.index("--add-dir") + 1:]:
+        if word.startswith("--"):
+            break
+        folders.append(pathlib.Path(word).resolve())
 
 
 def tool(name, data):
@@ -64,6 +70,8 @@ def tool(name, data):
     denied = json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if done.stdout.strip() else None
     if denied:
         text, bad = denied, True
+    elif name in ("Read", "Grep") and not any(pathlib.Path(data.get("file_path") or data["path"]).resolve().is_relative_to(d) for d in folders):
+        text, bad = "outside; --restricted confines the file tools to the working directory", True
     elif name in ("Read", "Grep"):
         try:
             path = pathlib.Path(data.get("file_path") or data["path"])
@@ -120,7 +128,7 @@ for action in re.findall(r"\[\[(.*?)\]\]", request, re.S):
         emit(type="assistant", message={"content": [{"type": "text", "text": rest}]})
         answer.append(rest)
     elif verb == "read":
-        tool("Read", {"file_path": os.path.abspath(rest)})
+        tool("Read", {"file_path": os.path.abspath(os.path.expandvars(rest))})
     elif verb == "grep":
         tool("Grep", {"pattern": "x", "path": rest})
     elif verb == "system":

@@ -24,7 +24,7 @@ from pathlib import Path
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from . import context, global_library, plans, rules, validation
+from . import chains, context, global_library, plans, rules, validation
 from .activity import record
 from .adapters.registry import Registry
 from .claude_cli import INSTALL_HINT, LOGIN_HINT, READ_TOOLS, TOOLS, WEB_TOOLS, ClaudeCli, CliInfo, classify_failure, phase_of, result_text, token_usage
@@ -96,6 +96,7 @@ class Running:
     api_error: str | None = None
     approved_scripts: set[str] = field(default_factory=set)
     open_tools: set[str] = field(default_factory=set)
+    commands: dict[str, float] = field(default_factory=dict)  # running shell commands, and when they began
 
 
 class Failure(Exception):
@@ -370,7 +371,11 @@ class Runner:
             folder.mkdir(parents=True, exist_ok=True)
 
         folder = self.layout.task_data / f"task-{run.task_id:06d}" / f"attempt-{attempt}"
-        run.sandbox = TaskSandbox(self.env, self.layout, folder, run.project_dir, run.writable, preferences.extra_readonly_paths)
+        # A continued session knows its files in the temporary folder by their full path, so it keeps that folder.
+        earlier = (folder.with_name(f"attempt-{n}") / "tmp" for n in range(attempt - 1, 0, -1)) if resume else ()
+        kept = next((path for path in earlier if path.is_dir()), None)
+        run.sandbox = TaskSandbox(self.env, self.layout, folder, run.project_dir, run.writable, preferences.extra_readonly_paths,
+                                  tmp=kept, command_minutes=preferences.command_timeout_minutes)  # fmt: skip
         shared = [self.layout.global_rules.resolve(), self.layout.global_library.resolve()]
         run.extra_read = [Path(p).resolve() for p in preferences.extra_readonly_paths] + shared
         run.policy = Rules(run.project_dir.resolve(), run.sandbox.tmp.resolve(), preferences.confirm_deletes, preferences.confirm_installs,
@@ -379,7 +384,9 @@ class Runner:
         system = run.sandbox.control / "system_prompt.md"
         cpus = cpus_for(preferences.cpu_percent)
         library = global_library.guide(self.layout)
-        system.write_text(context.system_prompt(current_rules, tools, names, len(cpus), library, run.planning), "utf-8")
+        system.write_text(context.system_prompt(current_rules, tools, names, len(cpus), library, preferences.command_timeout_minutes, run.planning), "utf-8")
+        if not run.planning:
+            prompt += context.folders_note(names, kept=kept is not None)
         (run.sandbox.control / "prompt.md").write_text(prompt, "utf-8")
         environment = run.sandbox.prepare(
             info.path,
@@ -395,6 +402,7 @@ class Runner:
         command = self.cli.command(
             info, settings=settings, system_prompt=system, schema=context.PLAN_SCHEMA if run.planning else context.RESULT_SCHEMA, resume=resume,
             model=preferences.model, effort=preferences.effort, budget=preferences.max_budget_usd, tools=tools,
+            readable=[run.policy.tmp, *run.extra_read],
         )  # fmt: skip
         log_name = f"logs/task-{run.task_id:06d}-attempt-{attempt}.jsonl"
         if run.cancel.is_set():
@@ -430,11 +438,11 @@ class Runner:
             stderr = redact((folder / "stderr.txt").read_text("utf-8", errors="replace")[-4000:]).strip()
             self._set_status(run, "validating", "Checking files and results")
             self.library.sync_project(run.project_id, final=True)
-            changes = self._record_outputs(run, before, target, scope)
+            self._record_outputs(run, before, target, scope)
             self._close_execution(run, exit_code, stderr, final, stopped)
         if stopped:
             raise stopped
-        self._judge(run, final, exit_code, stderr, started, changes)
+        self._judge(run, final, exit_code, stderr, started)
 
     def _prompt(self, session: Session, project: Project, task: Task, resume: str | None) -> str:
         steps = ""
@@ -442,12 +450,14 @@ class Runner:
             steps = context.plan_text(plan, task.plan_step, plans.original_request(session, plan))
         elif task.planning and task.parent_task_id and not resume:
             steps = f"## What the user asked for before\n\n{plans.original_request(session, session.get(Task, task.parent_task_id))}"
+        last = session.scalar(select(TaskExecution).where(TaskExecution.task_id == task.id).order_by(TaskExecution.id.desc()).limit(1))
+        if resume and task.answers and (last is None or last.attempt <= task.answers[-1]["attempt"]):
+            return context.answer_prompt(task)  # Claude has not seen this answer yet
         if resume and task.error_message is None and task.attempts == 1:
             if task.parent_task_id:
                 return context.reply_prompt(task)
             if steps:
                 return context.step_prompt(task, steps)
-        last = session.scalar(select(TaskExecution).where(TaskExecution.task_id == task.id).order_by(TaskExecution.id.desc()).limit(1))
         if resume:
             return context.resume_prompt(task, (last and last.stderr_tail) or "the run was stopped or failed")
         revision = session.scalar(select(Revision).where(Revision.task_id == task.id))
@@ -493,6 +503,9 @@ class Runner:
         self._set_status(run, "running", "Claude is working")
         deadline = time.monotonic() + preferences.task_timeout_minutes * 60
         idle = preferences.idle_timeout_minutes * 60
+        # Claude Code ends a command at its own limit. Should it fail to, the task must not wait forever.
+        overdue = (preferences.command_timeout_minutes + preferences.approval_timeout_minutes + 10) * 60
+        previous = time.monotonic()
         run.last_output = time.monotonic()
         final = None
         while True:
@@ -511,12 +524,13 @@ class Runner:
                     return final, Failure("interrupted", "AI Video Studio was closed while this task was running.",
                                           "Use Continue to pick up where it stopped.")  # fmt: skip
                 return final, Failure("cancelled", "Cancelled.")
-            if run.waits:
+            if run.waits or any(moment - began < overdue for began in list(run.commands.values())):
+                # Renders and waiting for the user or another task do not count as working time.
                 run.last_output = moment
-                if not (self.preferences().auto_approve and self.turns.active(run.task_id)):
-                    deadline += 0.5  # waiting for the user or for another task does not count as working time
+                deadline += moment - previous
+            previous = moment
             if moment > deadline:
-                return final, Failure("timeout", f"The task was stopped after {preferences.task_timeout_minutes} minutes.",
+                return final, Failure("timeout", f"The task was stopped after {preferences.task_timeout_minutes} minutes of work, not counting its commands.",
                                       "Use Continue, or raise the time limit in Settings.")  # fmt: skip
             if moment - run.last_output > idle:
                 return final, Failure("idle_timeout", f"Claude gave no sign of activity for {preferences.idle_timeout_minutes} minutes.",
@@ -556,6 +570,8 @@ class Runner:
                     status, note = phase_of(block["name"], block.get("input", {}))
                     if not nested:
                         run.open_tools.add(block["id"])
+                        if block["name"] == "Bash":
+                            run.commands[block["id"]] = time.monotonic()
                         self._set_status(run, status, note)
                     self._log(run, "tool", note, tool=block["name"], detail=self._detail(block["name"], block.get("input", {})))
         elif kind == "user":
@@ -563,6 +579,7 @@ class Runner:
             for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_result":
                     run.open_tools.discard(block.get("tool_use_id"))
+                    run.commands.pop(block.get("tool_use_id"), None)
                     self.turns.release(self.command_key(run, block.get("tool_use_id")))
                     text = result_text(block.get("content"))
                     if text and text != "Structured output provided successfully":
@@ -624,7 +641,7 @@ class Runner:
                 return
             time.sleep(0.1)
 
-    def _record_outputs(self, run: Running, before: dict, target: str, scope: str) -> list[dict]:
+    def _record_outputs(self, run: Running, before: dict, target: str, scope: str) -> None:
         """The difference on disk is the record of what the task did, independent of its own report."""
         after = scan(run.project_dir)
         own = tuple(f"{w.relative_to(run.project_dir)}/" for w in run.writable)
@@ -645,7 +662,6 @@ class Runner:
                         output.change = c["change"]
                 else:
                     session.add(TaskOutput(task_id=run.task_id, asset_id=ids.get(c["path"]), **c))
-        return changes
 
     def _close_execution(self, run: Running, exit_code, stderr: str, final: dict | None, stopped: Failure | None) -> None:
         with self.db.write() as session:
@@ -663,7 +679,7 @@ class Runner:
             )  # fmt: skip
         self.bus.publish("approvals")
 
-    def _judge(self, run: Running, final: dict | None, exit_code, stderr: str, started, changes: list[dict]) -> None:
+    def _judge(self, run: Running, final: dict | None, exit_code, stderr: str, started) -> None:
         """Turn exit code, result report and independent checks into one honest status."""
         if final is None or final.get("is_error") or exit_code != 0:
             said = redact(str((final or {}).get("result") or "")) or stderr or f"Claude Code ended with exit code {exit_code}."
@@ -706,7 +722,7 @@ class Runner:
                 task.error_code, task.recoverable = "reported_failure", True
                 task.error_message = report["summary"]
                 task.error_hint = "Read the summary, then retry or change the instruction."
-            self._finish(session, task, changes, videos)
+            self._finish(session, task)
             if status == "completed":
                 self.on_completed(session, task)
         self._log(run, "phase" if status in ("completed", "planned") else "warning", {
@@ -749,21 +765,24 @@ class Runner:
             if retry:
                 task.auto_retries += 1
                 task.not_before = now() + timedelta(seconds=60 * task.auto_retries)
-            outputs = [{"path": o.path, "change": o.change, "size": o.size} for o in task.outputs]
-            videos = list(session.scalars(select(VideoOutput).where(VideoOutput.task_id == task.id)))
-            self._finish(session, task, outputs, videos)
+            self._finish(session, task)
         self._log(run, "warning" if cancelled else "error", "Task cancelled" if cancelled else f"Task failed: {failure.message}")
 
-    def _finish(self, session: Session, task: Task, changes: list[dict], videos: list[VideoOutput]) -> None:
+    def _finish(self, session: Session, task: Task) -> None:
         revision = session.scalar(select(Revision).where(Revision.task_id == task.id))
         if revision and task.status in FINISHED:
+            # All attempts together: a question and its answer are part of the same revision.
+            changes = [{"path": o.path, "change": o.change, "size": o.size} for o in task.outputs]
+            videos = session.scalars(select(VideoOutput).where(VideoOutput.task_id == task.id).order_by(VideoOutput.id))
             revision.changed_files, revision.finished_at = changes, now()
             revision.new_videos = [{"id": v.id, "format": v.format, "kind": v.kind, "version": v.version} for v in videos]
             revision.summary = (task.result or {}).get("summary") or task.error_message or ""
             project = session.get(Project, task.project_id)
             document = {
-                "revision": revision.number, "task": task.id, "type": revision.kind, "target": revision.target_format, "status": task.status,
-                "instruction": task.instruction, "scope": (task.result or {}).get("scope", ""), "summary": revision.summary,
+                "revision": chains.revision_number(session, revision), "task": task.id, "type": revision.kind, "target": revision.target_format,
+                "status": task.status,
+                "instruction": task.instruction, "answers": [{"message": a["message"], "at": a["at"]} for a in task.answers or []],
+                "scope": (task.result or {}).get("scope", ""), "summary": revision.summary,
                 "based_on": revision.base_videos, "new_videos": revision.new_videos, "changed_files": changes,
                 "rule_versions": task.rule_versions, "finished_at": now().isoformat(),
             }  # fmt: skip

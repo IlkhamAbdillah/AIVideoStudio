@@ -10,6 +10,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import chains
 from .errors import conflict, invalid
 from .models import Task
 
@@ -21,7 +22,7 @@ def steps(plan: Task) -> list[dict]:
 
 
 def task_of(session: Session, plan: Task, number: int) -> Task | None:
-    """The newest task for a step. An answer to a step continues it as a new task."""
+    """The newest task for a step. In older projects, an answer to a step was a new task."""
     return session.scalar(select(Task).where(Task.plan_task_id == plan.id, Task.plan_step == number).order_by(Task.id.desc()).limit(1))
 
 
@@ -58,7 +59,7 @@ def step_task(session: Session, plan: Task, number: int) -> Task:
     before = task_of(session, plan, number - 1) if number > 1 else plan
     session_id = before.session_id if before else None
     return Task(
-        project_id=plan.project_id, type=plan.type, target_format=plan.target_format, scope=plan.scope, scene_ref=plan.scene_ref,
+        project_id=plan.project_id, type=plan.type, target_format=plan.target_format, scope="project", scene_ref=plan.scene_ref,
         instruction=f"{step['title']}\n\n{step['work']}\n\nResult: {step['result']}", plan_task_id=plan.id, plan_step=number,
         session_id=session_id, next_mode="resume" if session_id else "fresh",
     )  # fmt: skip
@@ -70,9 +71,10 @@ def view(session: Session, plan: Task) -> dict | None:
     listed = []
     for number, step in enumerate(steps(plan), 1):
         task = task_of(session, plan, number)
-        listed.append({**step, "number": number, "task_id": task.id if task else None, "status": task.status if task else None})
+        listed.append({**step, "number": number, "task_id": chains.number(session, task.id) if task else None, "status": task.status if task else None})
     return {
-        "task_id": plan.id, "until": plan.plan_until, "next": next_step(session, plan), "replaced_by": replaced_by(session, plan), "steps": listed,
+        "task_id": chains.number(session, plan.id), "until": plan.plan_until, "next": next_step(session, plan),
+        "replaced_by": chains.number(session, replaced_by(session, plan)), "steps": listed,
     }  # fmt: skip
 
 
@@ -80,6 +82,7 @@ def original_request(session: Session, plan: Task) -> str:
     """What the user asked for, with the changes to the plan that came later."""
     said, task = [], plan
     while task:
+        said += [a["message"].strip() for a in reversed(task.answers or [])]
         said.append(task.instruction.strip())
         task = session.get(Task, task.parent_task_id) if task.parent_task_id else None
     first, *changes = reversed(said)

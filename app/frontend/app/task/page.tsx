@@ -1,21 +1,22 @@
 "use client";
 
-import { CheckCircle2, ChevronRight, CircleAlert } from "lucide-react";
+import { Check, CheckCircle2, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { AssetDialog } from "@/components/assets";
-import { Confirm, Empty, Facts, Field, Loading, Notice, PageHeader, Panel, Problem, Section } from "@/components/common";
+import { Confirm, Empty, Facts, Field, Fold, Loading, Notice, PageHeader, Panel, Problem, Section } from "@/components/common";
 import { ComputerLoad } from "@/components/load";
 import { PlanSteps } from "@/components/plan";
 import { Status } from "@/components/status";
 import { Elapsed } from "@/components/tasks";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Player, videoName } from "@/components/video";
-import { api, query, type LogEntry, type TaskDetail } from "@/lib/api";
+import { api, query, type Answer, type LogEntry, type TaskDetail } from "@/lib/api";
 import { bytes, clock, exact, FORMAT_NAME, seconds, taskKind, time } from "@/lib/format";
 import { refresh, useAction, useApi, useLive, type LiveEvent } from "@/lib/hooks";
 
@@ -24,7 +25,7 @@ function TaskPage() {
   const { data: t, error, mutate } = useApi<TaskDetail>(id ? `/tasks/${id}` : null);
   if (!id) return <Empty>No task was chosen.</Empty>;
   if (error) return <Problem error={error} retry={() => mutate()} />;
-  if (!t || t.id !== id) return <Loading rows={5} />;
+  if (!t || !(t.id === id || t.task_ids?.includes(id))) return <Loading rows={5} />;
   return <View key={id} t={t} />;
 }
 
@@ -51,6 +52,7 @@ function View({ t }: { t: TaskDetail }) {
         </Panel>
       </div>
       {t.error_message && !t.active && <Notice tone="destructive" title={t.error_message}>{t.error_hint}</Notice>}
+      {!!t.answers?.length && <Answers answers={t.answers} />}
       {t.status === "needs_input" && <Decision t={t} />}
       {t.planning && t.result && <PlanSummary t={t} />}
       {t.plan && <PlanSteps plan={t.plan} />}
@@ -81,36 +83,94 @@ function View({ t }: { t: TaskDetail }) {
   );
 }
 
-function Reply({ t, label, hint }: { t: TaskDetail; label: string; hint: string }) {
+function Reply({ t, label, hint, approved = [] }: { t: TaskDetail; label: string; hint: string; approved?: number[] }) {
   const [text, setText] = useState("");
+  const [shared, setShared] = useState(false);
+  const key = useRef<string | null>(null);
   const { busy, run } = useAction();
   const router = useRouter();
+  const send = async (path: string, body: object, message: string) => {
+    key.current ??= crypto.randomUUID(); // a second click or a lost response cannot send it twice
+    const next = await run(path, () => api<TaskDetail>(`/tasks/${t.id}/${path}`, { body: { ...body, message: text, request_key: key.current } }), message);
+    key.current = null;
+    if (!next) return;
+    await refresh("/tasks", "/projects", "/rules");
+    if (next.id !== t.id) router.push(`/task?id=${next.id}`);
+  };
   return (
-    <form className="space-y-3" onSubmit={async (event) => {
-      event.preventDefault();
-      const next = await run("reply", () => api<TaskDetail>(`/tasks/${t.id}/reply`, { body: { message: text, request_key: crypto.randomUUID() } }), "Added to the queue");
-      if (next) router.push(`/task?id=${next.id}`);
-    }}>
-      <Field label="Your answer" hint={hint}><Textarea rows={3} required value={text} onChange={(e) => setText(e.target.value)} /></Field>
-      <Button type="submit" disabled={!!busy || !text.trim()}>{label}</Button>
+    <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void send("reply", { shared_files: shared }, t.status === "needs_input" ? "Answer sent" : "Added to the queue"); }}>
+      <Field label={approved.length ? "Your answer (optional if you approve)" : "Your answer"} hint={hint}><Textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} /></Field>
+      {t.scope === "format" && t.type !== "production" && !approved.length && (
+        <label className="flex items-start gap-2.5">
+          <Checkbox checked={shared} onCheckedChange={(value) => setShared(value === true)} className="mt-0.5" />
+          <span>Let Claude change shared files too<span className="block text-xs text-muted-foreground">This task was limited to {FORMAT_NAME[t.target_format].toLowerCase()}, so scripts, assets and work were read-only.</span></span>
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {approved.length > 0 && <Button disabled={!!busy} onClick={() => void send("approve-rules", { conflicts: approved }, "Rules saved. Claude continues")}><Check /> Approve and continue</Button>}
+        <Button type="submit" variant={approved.length ? "outline" : "default"} disabled={!!busy || !text.trim()}>{label}</Button>
+      </div>
     </form>
+  );
+}
+
+const isGlobal = (file: string) => ["GLOBAL_RULES.md", "VISUAL_GUIDELINES.md", "AUDIO_GUIDELINES.md", "PRODUCTION_GUIDELINES.md", "CHARACTER_CONSISTENCY.md", "VIDEO_FORMAT_GUIDELINES.md"].includes(file.split("/").at(-1)!);
+
+function Answers({ answers }: { answers: Answer[] }) {
+  return (
+    <div role="region" aria-label="Your decisions"><Section title="Your decisions">
+      <Panel><ol>
+        {answers.map((a, i) => (
+          <li key={i} className="space-y-2 border-b p-4 last:border-0">
+            <Fold title={`Claude asked after attempt ${a.attempt}`} className="text-muted-foreground">
+              {a.asked.summary}
+              {!!a.asked.questions?.length && <ul className="mt-2 list-disc pl-5">{a.asked.questions.map((q, n) => <li key={n}>{q}</li>)}</ul>}
+              {a.asked.rule_conflicts?.map((c, n) => <p key={n} className="mt-2">{c.rule_file}: {c.conflict} Proposed change: {c.proposed_change}</p>)}
+            </Fold>
+            <p className="max-h-72 max-w-[80ch] overflow-y-auto break-words whitespace-pre-wrap">{a.message}</p>
+            <p className="text-xs text-muted-foreground">You answered {exact(a.at)}</p>
+          </li>
+        ))}
+      </ol></Panel>
+    </Section></div>
   );
 }
 
 function Decision({ t }: { t: TaskDetail }) {
   const conflicts = t.result?.rule_conflicts ?? [];
   const questions = t.result?.questions ?? [];
+  const answered = t.follow_ups.length > 0;
+  const [refused, setRefused] = useState<number[]>([]);
+  const savable = conflicts.flatMap((c, i) => (c.edits?.length ? [i] : []));
+  const approved = savable.filter((i) => !refused.includes(i));
   return (
     <section className="space-y-4 rounded-lg border border-attention/40 bg-attention/8 p-5" aria-label="Your decision">
       <h2 className="font-medium">{conflicts.length ? "The request conflicts with your rules" : t.outcome === "partial" ? "Only part of the work is done" : "Claude needs a decision from you"}</h2>
       {conflicts.map((c, i) => (
-        <div key={i} className="border-t border-attention/25 pt-3">
+        <div key={i} className="space-y-3 border-t border-attention/25 pt-3">
           <Facts items={[["Rule", <>{c.rule} <span className="text-muted-foreground">({c.rule_file})</span></>], ["Conflict", c.conflict], ["Change that would be needed", c.proposed_change]]} />
+          {c.edits?.map((e, n) => (
+            <div key={n} className="max-h-72 overflow-y-auto rounded border bg-background p-3 font-mono text-xs break-words whitespace-pre-wrap">
+              {e.find ? <><p className="text-muted-foreground">Now</p><p className="line-through decoration-muted-foreground/60">{e.find}</p></> : <p className="text-muted-foreground">Added at the end</p>}
+              {e.replace ? <>{e.find && <p className="mt-2 text-muted-foreground">New</p>}<p>{e.replace}</p></> : <p className="mt-2 text-muted-foreground">This text is deleted.</p>}
+            </div>
+          ))}
+          {!answered && savable.includes(i) && (
+            <label className="flex items-start gap-2.5">
+              <Checkbox checked={!refused.includes(i)} onCheckedChange={(on) => setRefused(on ? refused.filter((n) => n !== i) : [...refused, i])} className="mt-0.5" />
+              <span>Save this change in {c.rule_file}{isGlobal(c.rule_file) && <span className="block text-xs text-attention">This is a global rule. It applies to every project.</span>}</span>
+            </label>
+          )}
         </div>
       ))}
       {questions.length > 0 && <ul className="list-disc space-y-1 pl-5">{questions.map((q, i) => <li key={i}>{q}</li>)}</ul>}
-      {conflicts.length > 0 && <p className="text-muted-foreground">Claude did not change any rule. To allow the request, edit the rule under <Link className="underline" href={`/project?id=${t.project_id}&tab=rules`}>project rules</Link> or <Link className="underline" href="/rules">global rules</Link>, then answer below. Otherwise say what to do instead.</p>}
-      {t.follow_ups.length ? <p className="text-muted-foreground">You answered this in <Link className="underline" href={`/task?id=${t.follow_ups.at(-1)}`}>task {t.follow_ups.at(-1)}</Link>.</p> : <Reply t={t} label="Send answer" hint="Claude continues where it stopped, with the rules as they are then." />}
+      {conflicts.length > 0 && !answered && (
+        <p className="text-muted-foreground">
+          Claude did not change any rule. {savable.length > 0 && "“Approve and continue” saves the chosen changes as new versions, and Claude goes on. "}
+          {savable.length > 0 ? "You can also edit" : "To allow the request, edit"} the rule under <Link className="underline" href={`/project?id=${t.project_id}&tab=rules`}>project rules</Link> or <Link className="underline" href="/rules">global rules</Link>, then answer below. Otherwise say what to do instead.
+        </p>
+      )}
+      {answered ? <p className="text-muted-foreground">You answered this in <Link className="underline" href={`/task?id=${t.follow_ups.at(-1)}`}>task {t.follow_ups.at(-1)}</Link>.</p> : <Reply t={t} label="Send answer" hint="Claude goes on with this task where it stopped, with the rules as they are then." approved={approved} />}
     </section>
   );
 }
@@ -120,7 +180,7 @@ function PlanSummary({ t }: { t: TaskDetail }) {
   return (
     <Section title="Approach">
       <Panel className="space-y-3 p-5">
-        <p className="max-w-[80ch] whitespace-pre-wrap">{t.result!.summary}</p>
+        <Fold title="Summary">{t.result!.summary}</Fold>
         {questions.length > 0 && <div><p className="text-muted-foreground">Open questions. Answer them with “Change the plan”, or start as it is.</p><ul className="mt-1 list-disc space-y-1 pl-5">{questions.map((q, i) => <li key={i}>{q}</li>)}</ul></div>}
       </Panel>
     </Section>
@@ -184,12 +244,12 @@ function Log({ t }: { t: TaskDetail }) {
     <Section title="Execution log" action={attempts.length > 1 && (
       <div className="w-36"><NativeSelect size="sm" aria-label="Attempt" value={attempt} onChange={(e) => setChoice(Number(e.target.value) === t.attempts ? null : Number(e.target.value))}>{attempts.map((n) => <NativeSelectOption key={n} value={n}>Attempt {n}</NativeSelectOption>)}</NativeSelect></div>
     )}>
-      <LogLines key={attempt} taskId={t.id} attempt={attempt} />
+      <LogLines key={attempt} taskId={t.id} newest={t.task_ids?.at(-1) ?? t.id} attempt={attempt} />
     </Section>
   );
 }
 
-function LogLines({ taskId, attempt }: { taskId: number; attempt: number }) {
+function LogLines({ taskId, newest, attempt }: { taskId: number; newest: number; attempt: number }) {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const state = useRef({ last: -1, busy: false, again: false });
   const box = useRef<HTMLDivElement>(null);
@@ -217,8 +277,8 @@ function LogLines({ taskId, attempt }: { taskId: number; attempt: number }) {
 
   useEffect(() => { void load(); }, [load]);
   useLive(useCallback((event: LiveEvent) => {
-    if (event.type === "hello" || event.type === "resync" || (event.task_id === taskId && event.type !== "assets")) void load();
-  }, [load, taskId]));
+    if (event.type === "hello" || event.type === "resync" || (event.task_id === newest && event.type !== "assets")) void load();
+  }, [load, newest]));
   useEffect(() => { if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [entries]);
 
   return (

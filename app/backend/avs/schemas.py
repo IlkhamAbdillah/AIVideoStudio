@@ -67,6 +67,13 @@ class TaskIn(Body):
 class ReplyIn(Body):
     message: str = Field(min_length=1, max_length=20000)
     request_key: str | None = Field(None, max_length=80)
+    shared_files: bool = Field(False, description="Lets the task change shared files too, although it was limited to its format.")
+
+
+class RuleChangesIn(Body):
+    conflicts: list[Annotated[int, Field(ge=0)]] = Field(min_length=1, max_length=50, description="Positions in `rule_conflicts` of the result.")
+    message: str = Field("", max_length=20000)
+    request_key: str | None = Field(None, max_length=80)
 
 
 class ChatIn(Body):
@@ -180,8 +187,3 @@ class BlenderIn(Body):
     blend: str | None = Field(None, max_length=1000)
     # Plain values only: no quotes, brackets or spaces, so that they cannot carry code past the approval of the script.
     values: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.,:=/+-]{1,200}$")]] = Field(default_factory=list, max_length=40)
-
-
-class ImageIn(Body):
-    request: dict
-    out: str = Field(max_length=1000)

@@ -1,8 +1,7 @@
 """Tells when a task uses the processor or the graphics card heavily, and since when.
 
 The processor is measured: the time used by the Claude process of a task and everything it started. The graphics card
-cannot be measured per program, so the programs that use it (Blender and ComfyUI, both started by the app) report
-themselves while they run.
+cannot be measured per program, so Blender, which the app starts, reports itself while it runs.
 """
 
 from __future__ import annotations

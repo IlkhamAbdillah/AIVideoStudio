@@ -55,8 +55,9 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 - **Global library** of characters, places, styles and sounds that every project can use and global rules can name. Music and sound effects that Claude makes are added by themselves and used again.
 - **Warning during heavy work:** every page shows when a task works the processor or graphics card hard, and since when.
 - **Token information** for every chat answer and the whole chat, with the state of your Claude limits when Claude Code reports it.
-- **Three levels of rules:** global rules, project rules and scene instructions. If a request conflicts with a rule, the task stops and asks you.
+- **Three levels of rules:** global rules, project rules and scene instructions. If a request conflicts with a rule, the task stops and shows the change it proposes. **Approve and continue** saves it, or you answer something else.
 - **Revisions by description** of a script, scene, visual, the audio or the whole video. Earlier versions stay available.
+- **Long renders are not cut off:** the time of running commands does not count towards the time limit of a task.
 - **Production queue** with a live log, cancel, retry and continue. Tasks of different projects can run at the same time.
 - **Automatic approval, if you want it:** programs that need permission then start by themselves, one at a time, so that the computer stays usable.
 - **A limit for the processor:** tasks use at most half of the CPU cores, or the share you choose.
@@ -78,7 +79,7 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 | Live updates | Server-Sent Events, watchfiles |
 | Video and audio | FFmpeg and ffprobe |
 | Isolation | Linux Landlock and mount namespaces, Claude Code hooks |
-| Optional tools | Remotion, Blender, Manim, Pillow, ImageMagick, ComfyUI, AI Voice Studio |
+| Optional tools | Remotion, Blender, Manim, Pillow, ImageMagick, AI Voice Studio |
 | Tests | Pytest, Playwright, Ruff, ESLint |
 
 The dashboard is built into static files that the Python server delivers, so only one server runs. [Architecture](docs/ARCHITECTURE.md) explains the design.
@@ -231,5 +232,5 @@ AVS_LIVE=1 ../../.venv/bin/python -m pytest -k windows_blender   # a small rende
 
 - [Claude Code](https://code.claude.com/docs)
 - [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://docs.sqlalchemy.org/), [Next.js](https://nextjs.org/docs), [Tailwind CSS](https://tailwindcss.com/docs), [shadcn/ui](https://ui.shadcn.com/)
-- [FFmpeg](https://ffmpeg.org/documentation.html), [Remotion](https://www.remotion.dev/docs) (check its [licence](https://www.remotion.dev/docs/license) for company use), [Blender](https://docs.blender.org/), [Manim](https://docs.manim.community/), [ComfyUI](https://docs.comfy.org/)
+- [FFmpeg](https://ffmpeg.org/documentation.html), [Remotion](https://www.remotion.dev/docs) (check its [licence](https://www.remotion.dev/docs/license) for company use), [Blender](https://docs.blender.org/), [Manim](https://docs.manim.community/)
 - [Landlock](https://docs.kernel.org/userspace-api/landlock.html), the kernel feature that isolates tasks
