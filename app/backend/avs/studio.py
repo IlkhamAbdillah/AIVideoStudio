@@ -50,7 +50,7 @@ class Studio:
         self.bus = EventBus()
         self._preferences: Preferences | None = None
         self.cli = cli or ClaudeCli(env.claude_bin)
-        self.registry = Registry(env, self.layout, self.db)
+        self.registry = Registry(env, self.layout, self.db, self.cli)
         self.library = Library(self.layout, self.db, self.bus, self.preferences)
         self.exporter = Exporter(self.layout, self.db, self.bus, self.library, self.output_dir)
         self.runner = Runner(env, self.layout, self.db, self.bus, self.library, self.registry, self.cli, self.preferences)

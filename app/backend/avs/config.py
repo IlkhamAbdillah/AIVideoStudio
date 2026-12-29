@@ -45,6 +45,7 @@ class Env(BaseSettings):
     voice_url: str = "http://127.0.0.1:8765"
     voice_cli: str = ""
     voice_token_file: str = ""
+    fish_audio_url: str = "https://api.fish.audio"  # another address is only for tests
     blender_bin: str = ""
 
     @model_validator(mode="after")

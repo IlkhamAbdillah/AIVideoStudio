@@ -122,6 +122,14 @@ class DecisionIn(Body):
 class IntegrationIn(Body):
     url: str = Field("", max_length=300, pattern=r"^(https?://[^\s/]+(/\S*)?)?$")
     transport: Literal["", "auto", "api", "cli"] = ""
+    # A name that Fish Audio does not know would be billed as s3-pro, so only known ones are accepted.
+    model: Literal["", "s3-pro", "s3-pro-free", "drama-3", "s2.1-pro"] = ""
+    connector: Literal["", "on"] = Field("", description="Fish Audio: tasks use the connection of the user's own Claude Code.")
+    confirm: bool = Field(False, description="Required to turn the connector on, because tasks can then spend credits.")
+
+
+class KeyIn(Body):
+    key: str = Field(max_length=1000)
 
 
 class CleanupIn(Body):
@@ -161,12 +169,21 @@ class FileRef(Body):
     format: FormatKind | None = None
 
 
+VoiceService = Literal["voice_studio", "fish_audio"]
+
+
 class VoiceIn(Body):
+    provider: VoiceService | None = None
     text: str = Field(min_length=1, max_length=8000)
     voice: str | None = Field(None, max_length=200)
     language: str | None = Field(None, max_length=20)
     style: str | None = Field(None, max_length=1000)
     pace: Literal["slow", "normal", "fast"] | None = None
+    out: str = Field(max_length=1000)
+
+
+class VoiceSave(Body):
+    url: str = Field(max_length=4000)
     out: str = Field(max_length=1000)
 
 

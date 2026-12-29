@@ -71,6 +71,7 @@ export type Rule = {
 export type Check = { id: string; label: string; status: "ok" | "warn" | "fail"; detail: string; fix: string };
 export type Integration = {
   name: string; title: string; kind: string; about: string; configurable: string[]; config: Record<string, string>; default_url: string | null;
+  key_saved?: boolean | null; // null when the tool needs no key
   status: "ready" | "limited" | "unavailable"; detail: string; fix: string; facts: Record<string, unknown>;
 };
 export type Activity = {

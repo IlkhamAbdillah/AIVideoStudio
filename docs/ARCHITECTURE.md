@@ -6,7 +6,7 @@ One Python process serves the API, live events and the dashboard, and starts one
 Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
                                           ├─ SQLite: projects, tasks, versions, activity
                                           ├─ library + watcher: project folders → database
-                                          ├─ adapters: AI Voice Studio, FFmpeg, Blender, …
+                                          ├─ adapters: AI Voice Studio, Fish Audio, FFmpeg, Blender, …
                                           └─ runner ─ sandbox ─ claude --print
                                                                   ├─ permission hook → app
                                                                   └─ Bash → stricter sandbox → `studio` command → app
@@ -47,6 +47,7 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **The time limit measures Claude, not its programs.** While a shell command runs, neither the time limit nor the silence limit counts. Each command has its own limit (`command_timeout_minutes`), which Claude Code enforces.
 - **A continued attempt keeps the temporary folder** of the one before, because its session knows those files by their full path. A new task gets an empty one.
 - **`--restricted` confines the file tools to the project,** so the temporary folder, the global library and the folders from Settings are named with `--add-dir`. The hook and the kernel still refuse to write in the shared ones.
+- **A key of an outside service stays in the app.** It is a file in `config/`, which the sandbox hides. A task asks through the `studio` command, and the app calls the service. `redact` knows the key itself, not only its form, and no route returns it.
 - **Final videos are never overwritten.** Each is hard-linked into `.versions/videos` and write-protected.
 - **The output folder holds copies.** Work happens on the Linux drive, because hard links, change notifications and kernel limits work reliably there.
 - **Windows Blender is started by the app,** not by the task, with a private copy of the script the user approved. It is stopped through its Windows process number.
@@ -59,6 +60,7 @@ Browser ── HTTP + Server-Sent Events ── FastAPI (app/backend/avs)
 - **Only the next step of a plan is ever queued.** It is created in the same write that completes the step before (`Studio._continue_plan`), so a failure, question or cancellation needs no clean-up, and a restart loses nothing.
 - **The global library has no database records.** It is read from the disk each time. Tasks and chats get its path and file list in the system prompt, and read access from the sandbox. Tools outside the sandbox accept project files only, so Claude copies what it needs into the project. Tasks cannot write there: the app itself copies new music and effects after a task, judged by their content, before the next step of a plan can start.
 - **Heavy work is measured per task for the processor,** from the time used by the process tree of the task. The graphics card has no such numbers under WSL, so the app reports the runs of Blender, which it starts itself.
+- **Only one MCP server can reach a task.** Normally `--strict-mcp-config` skips them all. If the user turned on the Fish Audio connection, that option is left out, and `allowedMcpServers` in the task's settings lets in only the address of Fish Audio. The permission list names six of its tools, and the hook checks each call again. `adapters/connector.py` finds the server with `claude mcp list`. The app never sees the sign-in. `studio voice save` downloads the result, only from Fish Audio.
 - **A chat is not a task.** It gets only reading tools, its own hook route with its own token, and a sandbox without a writable project folder. It takes no lock. Moving, cleaning and deleting a project wait until its answer has ended.
 - **The global chat is a chat without a project** (`project_id` is NULL). It runs in the folder of the global rules, which is read-only for it, and gets the list of projects in its prompt instead of their files.
 - **Tokens come from the event that ends an answer.** A stopped answer has none, and nothing is estimated. Claude Code reports the tokens of one run but the cost of the whole session, so `chats.session_cost` keeps the last total and an answer costs the difference.

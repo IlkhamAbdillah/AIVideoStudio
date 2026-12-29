@@ -10,22 +10,24 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import select
 
+from ..claude_cli import ClaudeCli
 from ..config import Env, Layout
 from ..db import Database
-from ..errors import StudioError, not_found
+from ..errors import StudioError, conflict, not_found
 from ..models import Integration, now
 from ..sandbox import python
 from .base import Adapter, Health
 from .blender import Blender
+from .fish_audio import FishAudio
 from .local_tools import CommandTool, FFmpeg, optional_tools
 from .voice_studio import VoiceStudio
 
 log = logging.getLogger("avs.adapters")
-CONFIGURABLE = {"voice_studio": {"url", "transport"}}
+CONFIGURABLE = {"voice_studio": {"url", "transport"}, "fish_audio": {"model", "connector"}}
 
 
 class Registry:
-    def __init__(self, env: Env, layout: Layout, db: Database) -> None:
+    def __init__(self, env: Env, layout: Layout, db: Database, cli: ClaudeCli) -> None:
         self.db = db
         self._cache: dict[str, tuple[float, Health]] = {}
         self._lock = threading.Lock()
@@ -33,6 +35,7 @@ class Registry:
         for adapter in (
             FFmpeg(),
             VoiceStudio(env, lambda: self.config("voice_studio")),
+            FishAudio(env, layout, lambda: self.config("fish_audio"), cli.mcp_servers),
             Blender(env.blender_bin),
             *optional_tools(python()),
             *self._custom(layout),
@@ -62,12 +65,37 @@ class Registry:
         with self.db.read() as session:
             return dict(session.scalar(select(Integration.config).where(Integration.name == name)) or {})
 
-    def configure(self, name: str, values: dict) -> None:
+    def configure(self, name: str, values: dict, confirm: bool = False) -> None:
+        """Changes the given values and keeps the others."""
         if name not in CONFIGURABLE:
             raise not_found("That setting")
+        if name == "fish_audio" and values.get("connector") and not self.config(name).get("connector"):
+            if not confirm:
+                raise conflict("Tasks can then spend the credits of your Fish Audio account. This needs your confirmation.", code="confirmation_required")
+            state = self.adapters[name].connector.state(fresh=True)
+            if not state.prefix:
+                raise StudioError("fish_not_connected", state.problem, status=409, hint=state.fix)
         with self.db.write() as session:
             row = self._row(session, name)
-            row.config = {k: v for k, v in values.items() if k in CONFIGURABLE[name] and v}
+            row.config = {k: v for k, v in {**row.config, **values}.items() if k in CONFIGURABLE[name] and v}
+        self._forget(name)
+
+    def set_key(self, name: str, key: str | None) -> None:
+        """Saves the API key of a service, or deletes it. It is never read back."""
+        adapter = self.adapters.get(name)
+        if not isinstance(adapter, FishAudio):
+            raise not_found("That setting")
+        if key is None:
+            adapter.delete_key()
+        else:
+            adapter.save_key(key)
+        self._forget(name)
+
+    def connector(self) -> str:
+        """The prefix of the Fish Audio tools that a task may use, or nothing."""
+        return self.health("fish_audio").facts.get("connector", "")
+
+    def _forget(self, name: str) -> None:
         with self._lock:
             self._cache.pop(name, None)
 
@@ -85,6 +113,8 @@ class Registry:
         if cached and time.monotonic() - cached[0] < max_age:
             return cached[1]
         try:
+            if max_age == 0:
+                self.adapters[name].forget()
             result = self.adapters[name].health()
         except Exception as error:
             log.exception("health check of %s failed", name)
@@ -108,6 +138,7 @@ class Registry:
             {
                 "name": a.name, "title": a.title, "kind": a.kind, "about": a.about, "configurable": sorted(CONFIGURABLE.get(a.name, ())),
                 "config": self.config(a.name) if a.name in CONFIGURABLE else {}, "default_url": getattr(a, "url", None),
+                "key_saved": getattr(a, "key_saved", None),
                 **health[a.name].view(),
             }
             for a in self.adapters.values()
@@ -121,7 +152,14 @@ class Registry:
         text = "\n\n".join(g for g in usable if g)
         return text + ("\n\nNot available right now:\n" + "\n".join(missing) if missing else "")
 
-    def first(self, kind: type[Adapter]) -> Adapter:
+    def first(self, kind: type[Adapter], name: str | None = None) -> Adapter:
+        """The named tool, or the first one of this kind that works."""
+        if name:
+            if not isinstance(adapter := self.adapters.get(name), kind):
+                raise not_found("That provider")
+            if not (health := self.health(name)).usable:
+                raise StudioError(f"{name}_unavailable", f"{adapter.title} cannot be used: {health.detail}", status=503, hint=health.fix or None)
+            return adapter
         for name, adapter in self.adapters.items():
             if isinstance(adapter, kind) and self.health(name).usable:
                 return adapter

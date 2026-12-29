@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from . import chains, context, global_library, plans, rules, validation
 from .activity import record
+from .adapters import connector
 from .adapters.registry import Registry
 from .claude_cli import INSTALL_HINT, LOGIN_HINT, READ_TOOLS, TOOLS, WEB_TOOLS, ClaudeCli, CliInfo, classify_failure, phase_of, result_text, token_usage
 from .config import Env, Layout, Preferences
@@ -94,6 +95,7 @@ class Running:
     log_lines: int = 0
     session_id: str | None = None
     api_error: str | None = None
+    connector: str = ""  # how the names of its Fish Audio tools begin
     approved_scripts: set[str] = field(default_factory=set)
     open_tools: set[str] = field(default_factory=set)
     commands: dict[str, float] = field(default_factory=dict)  # running shell commands, and when they began
@@ -354,6 +356,7 @@ class Runner:
         self._log(run, "phase", "Preparing: reading rules, project files and tools")
         self.library.sync_project(run.project_id, final=True)
         tools = self.registry.guide()
+        run.connector = self.registry.connector()
         with self.db.write() as session:
             task = session.get(Task, run.task_id)
             project = session.get(Project, run.project_id)
@@ -398,11 +401,16 @@ class Runner:
             },
         )
         tools = (*(READ_TOOLS if run.planning else TOOLS), *(WEB_TOOLS if preferences.allow_web else ()))
-        settings = run.sandbox.settings(preferences.approval_timeout_minutes, tools=tools, matcher="Bash|Edit|Write|Read|WebFetch")
+        if run.connector:  # otherwise Claude Code begins without waiting for the server
+            environment |= {"MCP_CONNECTION_NONBLOCKING": "0", "MCP_CONNECT_TIMEOUT_MS": "20000"}
+        settings = run.sandbox.settings(
+            preferences.approval_timeout_minutes, tools=(*tools, *(run.connector + name for name in connector.TOOLS if run.connector)),
+            matcher="Bash|Edit|Write|Read|WebFetch", server=connector.HOST if run.connector else "",
+        )  # fmt: skip
         command = self.cli.command(
             info, settings=settings, system_prompt=system, schema=context.PLAN_SCHEMA if run.planning else context.RESULT_SCHEMA, resume=resume,
             model=preferences.model, effort=preferences.effort, budget=preferences.max_budget_usd, tools=tools,
-            readable=[run.policy.tmp, *run.extra_read],
+            readable=[run.policy.tmp, *run.extra_read], connector=bool(run.connector),
         )  # fmt: skip
         log_name = f"logs/task-{run.task_id:06d}-attempt-{attempt}.jsonl"
         if run.cancel.is_set():
@@ -554,6 +562,9 @@ class Runner:
                 execution.session_id, execution.model = run.session_id, event.get("model")
                 session.get(Task, run.task_id).session_id = run.session_id
             self._log(run, "phase", f"Session ready, model {event.get('model')}")
+            servers = {connector.tool_prefix(s["name"]): s.get("status") for s in event.get("mcp_servers") or []}
+            if run.connector and servers.get(run.connector) != "connected":
+                self._log(run, "warning", "The Fish Audio connection did not answer when Claude Code started")
         elif kind == "system" and sub == "api_retry":
             run.api_error = event.get("error")
             self._log(run, "warning", f"Claude service problem ({event.get('error')}), trying again")
@@ -598,7 +609,7 @@ class Runner:
             return str(data.get("content", ""))
         if tool == "Edit":
             return f"- {data.get('old_string', '')}\n+ {data.get('new_string', '')}"
-        return ""
+        return json.dumps(data, indent=1, ensure_ascii=False) if tool.startswith("mcp__") else ""
 
     # ---- ending ----
 

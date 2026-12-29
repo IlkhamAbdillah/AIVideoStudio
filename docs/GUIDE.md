@@ -107,6 +107,28 @@ With both apps side by side (`../ttsStudio`), no setup is needed. Otherwise set 
 
 The first list of a large sound folder on a Windows drive can take minutes, because Voice Studio looks into every file. The app waits up to five minutes and shows Claude at most 100 sounds at once.
 
+### Fish Audio
+
+There are two ways to use Fish Audio voices. Both are under **Integrations > Fish Audio**.
+
+**The connection of your Claude account (recommended).** If you added Fish Audio as a connector in Claude (`https://api.fish.audio/mcp` at [claude.ai/customize/connectors](https://claude.ai/customize/connectors)), Claude Code on this computer has it too when it is signed in to the same account. Press **Use the connection** and confirm. A server that you added with `claude mcp add --scope user --transport http fish-audio https://api.fish.audio/mcp` works as well.
+
+- **What tasks get:** voice search, speech, your recent speech and your credits. They get no other tool of Fish Audio, such as cloning or video, and none of your other connectors. A task that only plans can ask for prices but cannot make speech. The project chat has no connection.
+- **Cost:** speech uses the credits of your Fish Audio plan first, 1 credit per byte of text, which is one letter in English or Indonesian. Claude does not ask before each narration.
+- **Limits of your plan:** Fish Audio sets the longest text of one call. Claude splits longer texts. Look at the terms of your plan before you publish a video.
+- **If it does not work:** press **Check again**. `claude mcp list` in a terminal shows what Claude Code sees. Connectors do not load when Claude Code uses `ANTHROPIC_API_KEY` instead of a claude.ai sign-in.
+
+**An API key.** Paste a key from [fish.audio/app/api-keys](https://fish.audio/app/api-keys/). The app checks it before it saves it. It needs the permissions Text to Speech and reading models. A key from fish.ai, which is for voice agents, cannot make speech.
+
+- **Cost:** a key needs API credit, which is separate from the credits of the plan. The model **S3 Pro, free** costs nothing within its fair-use limits and works only with a key. Set a spending limit for the key at Fish Audio if you want one.
+- **Safety:** the key is in `config/fish_audio_key`, which only your user account can read. It is never shown again, and tasks cannot read it.
+
+If both are set up, the connection is used.
+
+**Which voice:** name it in the instruction or in the project rules, best with its id or its fish.audio link, because many voices share a name. Example: "Use the Fish Audio voice https://fish.audio/m/… for the narrator."
+
+**Privacy:** Fish Audio receives the text to speak and the id of the voice. Speech made with the connection has a permanent link that anyone who has it can open.
+
 ### Output folder
 
 Every finished video is also copied to the output folder, as `<project>/Long-form/…` or `<project>/Short-form/…`. Choose the folder under **Settings > Output folder**, by path (`C:\Users\me\Videos`) or with Browse. The default comes from `AVS_OUTPUT_DIR` in `.env`, otherwise it is `output/` here.

@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+SPEAK = "text_to_speech"
 REQUIRED = ("--print", "--output-format", "--verbose", "--restricted", "--tools", "--settings", "--permission-mode")
 OPTIONAL = {
     "--strict-mcp-config": "ignores MCP servers of your own setup",
@@ -73,9 +74,9 @@ class ClaudeCli:
             None,
         )
 
-    def _run(self, path: str, *arguments: str) -> subprocess.CompletedProcess:
+    def _run(self, path: str, *arguments: str, cwd: str | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [path, *arguments], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+            [path, *arguments], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, cwd=cwd,
             env={**os.environ, "DISABLE_AUTOUPDATER": "1"},
         )  # fmt: skip
 
@@ -114,14 +115,25 @@ class ClaudeCli:
         info.auth_method = data.get("authMethod")
         info.plan = data.get("subscriptionType")
 
+    def mcp_servers(self) -> str:
+        """What `claude mcp list` prints. It contacts every server of the user, but not the model."""
+        if not (path := self.find()):
+            return ""
+        # From the root folder, so that no project adds servers of its own.
+        return self._run(path, "mcp", "list", cwd="/").stdout
+
     def forget(self) -> None:
         self._info = None
 
     def command(
         self, info: CliInfo, *, settings: Path, system_prompt: Path, schema: dict | None, resume: str | None,
         tools: tuple[str, ...], readable: list[Path], model: str = "", effort: str = "", budget: float = 0, partial: bool = False,
+        connector: bool = False,
     ) -> list[str]:  # fmt: skip
-        """The prompt itself goes to standard input. `readable`: folders outside the project that the file tools may open."""
+        """The prompt itself goes to standard input. `readable`: folders outside the project that the file tools may open.
+        `connector`: the settings let one MCP server of the user in, so they must not all be skipped."""
+        if connector:  # finds the tools of the server without holding all their descriptions in the conversation
+            tools = (*tools, "ToolSearch")
         command = [
             info.path, "--print", "--output-format", "stream-json", "--verbose",
             "--restricted", "--tools", ",".join(tools), "--settings", str(settings), "--permission-mode", "dontAsk",
@@ -131,7 +143,8 @@ class ClaudeCli:
             if info.supports(flag):
                 command.extend((flag, *values))
 
-        add("--strict-mcp-config")
+        if not connector:
+            add("--strict-mcp-config")
         add("--permission-prompts", "none")
         add("--append-system-prompt-file", str(system_prompt))
         add("--system-prompt-snapshot", "off")
@@ -156,7 +169,7 @@ class ClaudeCli:
 
 _RENDER = re.compile(r"\b(remotion\s+(render|still)|manim\b|(?:studio\s+)?blender\b|melt\b|ffmpeg\s+(?!-version|-hide_banner\s+-(?:version|encoders|filters)))")
 _CHECK = re.compile(r"\b(studio\s+(probe|check)|ffprobe)\b")
-_MAKE = re.compile(r"\bstudio\s+(voice\s+generate|sound\s+copy)\b")
+_MAKE = re.compile(r"\bstudio\s+(voice\s+(generate|save)|sound\s+copy)\b")
 
 
 def phase_of(tool: str, data: dict) -> tuple[str, str]:
@@ -177,6 +190,9 @@ def phase_of(tool: str, data: dict) -> tuple[str, str]:
         return "waiting_tool", f"Looking up {data.get('query') or data.get('url') or 'the web'}"[:160]
     if tool == "Read":
         return "running", f"Reading {short_path(data.get('file_path'))}"
+    if tool.startswith("mcp__"):
+        name = tool.split("__")[-1]
+        return ("producing" if name == SPEAK and not data.get("dry_run") else "waiting_tool"), f"Fish Audio: {name.replace('_', ' ')}"
     return "running", f"Using {tool}"
 
 

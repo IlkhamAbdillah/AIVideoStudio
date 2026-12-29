@@ -20,14 +20,14 @@ import httpx
 
 from ..config import REPO, Env, is_loopback
 from ..errors import StudioError
-from .base import Health, VoiceProvider
+from .base import Health, SoundProvider, VoiceProvider
 
 WAIT_SECONDS = 900
 LIST_SECONDS = 300  # the first list of a large sound folder on a Windows drive takes minutes; later ones are quick
 SIBLING = REPO.parent / "ttsStudio"
 
 
-class VoiceStudio(VoiceProvider):
+class VoiceStudio(VoiceProvider, SoundProvider):
     name = "voice_studio"
     title = "AI Voice Studio"
     about = "Narration, and your stored sound effects and music."
@@ -131,10 +131,12 @@ class VoiceStudio(VoiceProvider):
         return Health("unavailable", f"AI Voice Studio did not answer at {self.url}, and its command was not found.",
                       "Start AI Voice Studio, or correct its address in Integrations.")  # fmt: skip
 
-    def voices(self) -> list[dict]:
+    def voices(self, search: str = "", language: str = "") -> list[dict]:
         data = self._http("GET", "/voices").json() if self._use_api() else self._command("voice", "list")
         keep = ("id", "name", "language", "additional_languages", "character_description", "provider_voice_id", "tags")
-        return [{k: v[k] for k in keep if v.get(k)} for v in data.get("voices", [])]
+        voices = [{k: v[k] for k in keep if v.get(k)} for v in data.get("voices", [])]
+        wanted = [w.lower() for w in (search, language) if w]
+        return [v for v in voices if all(w in json.dumps(v, ensure_ascii=False).lower() for w in wanted)]
 
     def generate(self, *, project_key, project_name, scene, text, voice, language, style, pace, target) -> dict:
         fields = {"voice": voice, "language": language, "style": style, "pace": pace}

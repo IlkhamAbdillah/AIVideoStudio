@@ -7,6 +7,7 @@ nothing but that task's own project.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import threading
@@ -21,13 +22,15 @@ from sqlalchemy import func, select
 
 from . import media, policy, validation
 from .activity import record
-from .adapters.base import VoiceProvider
+from .adapters import connector
+from .adapters.base import SoundProvider, VoiceProvider
 from .adapters.blender import Blender
+from .adapters.fish_audio import FishAudio
 from .errors import StudioError, conflict, invalid
 from .models import Approval, Project, ProjectFormat, VideoOutput, now
 from .paths import FORMAT_DIRS, existing_file, inside, scan, slugify
 from .runner import Running, Wait, cpus_for
-from .schemas import BlenderIn, FileRef, NextVersion, SoundCopy, SoundQuery, ToolCall, VoiceIn
+from .schemas import BlenderIn, FileRef, NextVersion, SoundCopy, SoundQuery, ToolCall, VoiceIn, VoiceSave, VoiceService
 from .studio import Studio
 
 MAX_DETAIL = 20_000
@@ -60,8 +63,12 @@ def authorize(call: ToolCall, run: Run, request: Request) -> dict:
     elif call.tool == "WebFetch":
         detail = str(call.input.get("url", ""))
         decision = policy.judge_url(detail)
+    elif run.connector and call.tool.startswith(run.connector):
+        detail = json.dumps(call.input, ensure_ascii=False)
+        reason = connector.refusal(call.tool.removeprefix(run.connector), call.input, run.planning)
+        decision = policy.Decision("deny" if reason else "allow", reason)
     else:
-        decision = policy.Decision("deny", f"The tool {call.tool} is not available to tasks.")
+        detail, decision = "", policy.Decision("deny", f"The tool {call.tool} is not available to tasks.")
     if decision.action == "allow":
         return {"decision": "allow"}
     if decision.action == "deny":
@@ -222,8 +229,9 @@ def produce(run: Running, relative: str, suffixes: set[str], make: Callable[[Pat
 
 
 @router.get("/voice/list")
-def voice_list(run: Run, request: Request) -> dict:
-    return {"voices": request.app.state.studio.registry.first(VoiceProvider).voices()}
+def voice_list(run: Run, request: Request, provider: VoiceService | None = None, search: str = "", language: str = "") -> dict:
+    found = request.app.state.studio.registry.first(VoiceProvider, provider)
+    return {"provider": found.name, "voices": found.voices(search[:200], language[:35])}
 
 
 @router.post("/voice/generate")
@@ -233,23 +241,30 @@ def voice_generate(body: VoiceIn, run: Run, request: Request) -> dict:
         project = session.get(Project, run.project_id)
         key, name = f"avs-{project.dir_name}"[:64], project.name
     scene = re.sub(r"[^A-Za-z0-9_-]+", "_", f"t{run.task_id}_{Path(body.out).stem}")[:56] + "_" + os.urandom(3).hex()
-    provider = studio.registry.first(VoiceProvider)
+    provider = studio.registry.first(VoiceProvider, body.provider)
     return produce(run, body.out, {".wav", ".mp3"} if provider.name != "voice_studio" else {".wav"}, lambda target: provider.generate(
         project_key=key, project_name=name, scene=scene, text=body.text, voice=body.voice, language=body.language, style=body.style,
         pace=body.pace, target=target,
     ))  # fmt: skip
 
 
+@router.post("/voice/save")
+def voice_save(body: VoiceSave, run: Run, request: Request) -> dict:
+    """Stores speech that Claude made with the Fish Audio connection."""
+    fish: FishAudio = request.app.state.studio.registry.adapters["fish_audio"]
+    return produce(run, body.out, {".wav", ".mp3"}, lambda target: fish.download(body.url, target))
+
+
 @router.post("/sound/list")
 def sound_list(body: SoundQuery, run: Run, request: Request) -> dict:
-    found = request.app.state.studio.registry.first(VoiceProvider).sounds(body.kind, body.search)
+    found = request.app.state.studio.registry.first(SoundProvider).sounds(body.kind, body.search)
     out = {"total": len(found), "sounds": found[:MAX_SOUNDS]}
     return out | ({"note": f"Only the first {MAX_SOUNDS} are listed. Narrow it down with --search."} if len(found) > MAX_SOUNDS else {})
 
 
 @router.post("/sound/copy")
 def sound_copy(body: SoundCopy, run: Run, request: Request) -> dict:
-    provider = request.app.state.studio.registry.first(VoiceProvider)
+    provider = request.app.state.studio.registry.first(SoundProvider)
     suffix = Path(body.name).suffix.lower()
     return produce(run, body.out, {suffix}, lambda target: provider.copy_sound(body.kind, body.name, target))
 

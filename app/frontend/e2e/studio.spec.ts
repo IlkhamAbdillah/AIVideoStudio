@@ -383,6 +383,33 @@ test("cleaning up deletes the chosen group only", async ({ page }) => {
   await expect(row.getByRole("checkbox", { name: "Draft videos" })).toHaveCount(0);
 });
 
+test("Fish Audio works with the connection of the Claude account or with a checked API key", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/integrations");
+  await expect(page.getByText("No API key is saved.")).toBeVisible();
+  const field = page.getByPlaceholder("Paste the key here");
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(page.getByRole("button", { name: "Check and save key" })).toBeDisabled();
+  await field.fill("sk-fish-not-a-real-key-0123456789");
+  await page.getByRole("button", { name: "Check and save key" }).click();
+  await expect(page.getByText("Fish Audio did not answer.")).toBeVisible();
+  await expect(field).toHaveValue("sk-fish-not-a-real-key-0123456789");
+  await expect(page.getByRole("button", { name: "Delete key" })).toHaveCount(0);
+  await page.getByLabel("Model").selectOption("s3-pro-free");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Model")).toHaveValue("s3-pro-free");
+  await field.fill("");
+  await page.getByRole("button", { name: "Use the connection" }).click();
+  await expect(page.getByText("Speech spends credits", { exact: false })).toBeVisible();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Use the connection" }).click();
+  await expect(page.getByText("Claude uses the Fish Audio connection of your Claude account.")).toBeVisible();
+  await expect(page.getByLabel("Model")).toHaveValue("s3-pro-free");
+  await page.screenshot({ path: "test-results/fish-audio.png", fullPage: true });
+  await page.getByRole("button", { name: "Turn off" }).click();
+  await expect(page.getByText("No API key is saved.")).toBeVisible();
+});
+
 test("settings ask before giving tasks more freedom", async ({ page }) => {
   await signIn(page, FRESH);
   await page.goto(`${FRESH}/settings`);

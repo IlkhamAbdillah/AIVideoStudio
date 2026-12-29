@@ -156,18 +156,21 @@ class TaskSandbox:
             **marker,
         }
 
-    def settings(self, approval_minutes: int, *, tools: tuple[str, ...], matcher: str) -> Path:
+    def settings(self, approval_minutes: int, *, tools: tuple[str, ...], matcher: str, server: str = "") -> Path:
+        """`server`: the address of the only MCP server that may load."""
         hook = {
             "type": "command",
             "command": python(),
             "args": ["-I", str(AGENT_TOOLS / "authorize.py")],
             "timeout": approval_minutes * 60 + 120,
         }
+        matchers = [matcher, "mcp__.*"] if server else [matcher]
         return self._write(
             "settings.json",
             {
+                **({"allowedMcpServers": [{"serverUrl": f"{server}*"}]} if server else {}),
                 "permissions": {"allow": list(tools), "disableBypassPermissionsMode": "disable"},
-                "hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]},
+                "hooks": {"PreToolUse": [{"matcher": m, "hooks": [hook]} for m in matchers]},
                 "includeCoAuthoredBy": False,
             },
         )

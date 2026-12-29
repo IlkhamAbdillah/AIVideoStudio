@@ -26,6 +26,7 @@ from .schemas import (
     DecisionIn,
     FolderIn,
     IntegrationIn,
+    KeyIn,
     LibraryMoveIn,
     LoginIn,
     MoveIn,
@@ -764,9 +765,27 @@ def integrations_health(studio: S) -> dict:
 
 @router.put("/integrations/{name}", tags=["integrations"])
 def configure_integration(name: str, body: IntegrationIn, studio: S) -> dict:
-    studio.registry.configure(name, body.model_dump())
+    studio.registry.configure(name, body.model_dump(exclude_unset=True, exclude={"confirm"}), body.confirm)
     with studio.db.write() as session:
-        record(session, "system", f"Integration {name} changed.")
+        record(session, "security" if body.connector else "system", f"Integration {name} changed.")
+    return {"integrations": studio.registry.view()}
+
+
+@router.put("/integrations/{name}/key", tags=["integrations"])
+def save_integration_key(name: str, body: KeyIn, studio: S) -> dict:
+    """Checks the API key with the service and saves it. No answer of this app contains it."""
+    return _set_key(studio, name, body.key)
+
+
+@router.delete("/integrations/{name}/key", tags=["integrations"])
+def delete_integration_key(name: str, studio: S) -> dict:
+    return _set_key(studio, name, None)
+
+
+def _set_key(studio: Studio, name: str, key: str | None) -> dict:
+    studio.registry.set_key(name, key)
+    with studio.db.write() as session:
+        record(session, "security", f"The API key of {name} was {'deleted' if key is None else 'saved'}.")
     return {"integrations": studio.registry.view()}
 
 

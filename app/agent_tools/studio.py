@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # Longer than the longest Blender run plus the longest wait for an approval; the app itself sets the real limits.
@@ -64,8 +65,12 @@ def main():
     check.add_argument("file")
 
     voice = commands.add_parser("voice", help="narration").add_subparsers(dest="action", required=True)
-    voice.add_parser("list")
+    voices = voice.add_parser("list")
+    voices.add_argument("--search", default="")
+    voices.add_argument("--language", default="")
     say = voice.add_parser("generate")
+    for item in (voices, say):
+        item.add_argument("--provider", choices=("voice_studio", "fish_audio"))
     source = say.add_mutually_exclusive_group(required=True)
     source.add_argument("--text")
     source.add_argument("--text-file")
@@ -73,6 +78,10 @@ def main():
         say.add_argument(name)
     say.add_argument("--pace", choices=("slow", "normal", "fast"))
     say.add_argument("--out", required=True)
+
+    save = voice.add_parser("save", help="store speech that was made with the Fish Audio tools")
+    save.add_argument("--url", required=True)
+    save.add_argument("--out", required=True)
 
     sound = commands.add_parser("sound", help="stored sound effects and music").add_subparsers(dest="action", required=True)
     listing = sound.add_parser("list")
@@ -99,7 +108,10 @@ def main():
     elif a.command == "check":
         out = call("/check", {"path": relative(a.file), "format": a.format})
     elif a.command == "voice" and a.action == "list":
-        out = call("/voice/list")
+        query = {"provider": a.provider, "search": a.search, "language": a.language}
+        out = call("/voice/list?" + urllib.parse.urlencode({k: v for k, v in query.items() if v}))
+    elif a.command == "voice" and a.action == "save":
+        out = call("/voice/save", {"url": a.url, "out": relative(a.out)})
     elif a.command == "voice":
         text = a.text
         if a.text_file:
@@ -108,6 +120,7 @@ def main():
         out = call(
             "/voice/generate",
             {
+                "provider": a.provider,
                 "text": text,
                 "voice": a.voice,
                 "language": a.language,

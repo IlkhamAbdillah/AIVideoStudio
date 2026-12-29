@@ -65,7 +65,7 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 - **Asset library** with previews, search and file history.
 - **Checked results:** the size, frame rate and codec of a finished video are checked before a task counts as completed.
 - **Isolated tasks:** the Linux kernel stops a task from reading other projects or writing outside its own.
-- **Narration, sound effects and music** through AI Voice Studio, and **3D animation** with Blender on Linux or Windows.
+- **Narration, sound effects and music** through AI Voice Studio, narration with **Fish Audio** voices through the connector of your Claude account or your own API key, and **3D animation** with Blender on Linux or Windows.
 - **Output folder of your choice**, also on a Windows drive. Finished videos are copied there automatically.
 - **Private to your computer by default:** the server accepts only local connections and asks for an access key. Your instructions and the files Claude reads are sent to Anthropic, and narration text goes to the speech service.
 
@@ -79,7 +79,7 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 | Live updates | Server-Sent Events, watchfiles |
 | Video and audio | FFmpeg and ffprobe |
 | Isolation | Linux Landlock and mount namespaces, Claude Code hooks |
-| Optional tools | Remotion, Blender, Manim, Pillow, ImageMagick, AI Voice Studio |
+| Optional tools | Remotion, Blender, Manim, Pillow, ImageMagick, AI Voice Studio, Fish Audio |
 | Tests | Pytest, Playwright, Ruff, ESLint |
 
 The dashboard is built into static files that the Python server delivers, so only one server runs. [Architecture](docs/ARCHITECTURE.md) explains the design.

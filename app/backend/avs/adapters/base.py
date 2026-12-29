@@ -32,6 +32,10 @@ class Adapter(ABC):
     def health(self) -> Health:
         """Check what is really there. Never assume."""
 
+    def forget(self) -> None:
+        """The next check must not use an earlier answer."""
+        return
+
     def guide(self, health: Health) -> str:
         """What Claude is told about this tool. Empty when it cannot be used."""
         return ""
@@ -41,7 +45,7 @@ class VoiceProvider(Adapter):
     kind = "voice"
 
     @abstractmethod
-    def voices(self) -> list[dict]: ...
+    def voices(self, search: str = "", language: str = "") -> list[dict]: ...
 
     @abstractmethod
     def generate(
@@ -59,8 +63,14 @@ class VoiceProvider(Adapter):
     ) -> dict:
         """Write one audio file to `target` and return facts about it."""  # fmt: skip
 
-    def sounds(self, kind: str, search: str = "") -> list[dict]:
-        return []
 
-    def copy_sound(self, kind: str, name: str, target: Path) -> None:
-        raise NotImplementedError
+class SoundProvider(Adapter):
+    """Stored sound effects and music."""
+
+    kind = "sound"
+
+    @abstractmethod
+    def sounds(self, kind: str, search: str = "") -> list[dict]: ...
+
+    @abstractmethod
+    def copy_sound(self, kind: str, name: str, target: Path) -> None: ...

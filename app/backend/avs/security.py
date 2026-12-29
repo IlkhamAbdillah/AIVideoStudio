@@ -34,14 +34,25 @@ CSP = (
 )
 
 _SECRETS = re.compile(
-    r"sk-ant-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|avs_[A-Za-z0-9_\-]{20,}"
+    r"sk-ant-[A-Za-z0-9_\-]{8,}|[se]k-fish-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|avs_[A-Za-z0-9_\-]{20,}"
     r"|(?i:bearer\s+)[A-Za-z0-9._\-]{16,}"
 )
 _ASSIGNED = re.compile(r"(?i)\b([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\s*[=:]\s*[\"']?)([^\s\"',;]{6,})")
 
 
+_known: set[str] = set()
+
+
+def never_show(secret: str) -> None:
+    """For keys that cannot be recognised by their form."""
+    if len(secret) >= 16:
+        _known.add(secret)
+
+
 def redact(text: str) -> str:
     """Remove anything that looks like a credential before it is logged or shown."""
+    for secret in tuple(_known):
+        text = text.replace(secret, "[hidden]")
     return _ASSIGNED.sub(r"\1[hidden]", _SECRETS.sub("[hidden]", text))
 
 
