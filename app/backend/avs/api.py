@@ -281,13 +281,15 @@ async def upload(project_id: int, request: Request, studio: S, folder: str, name
     size = await _receive(request, temporary, target)
     relative = str(target.relative_to(root.resolve()))
 
-    def register() -> None:
+    def register() -> int | None:
         with studio.db.write() as session:
             record(session, "file", f"Added by you: {relative}", project_id=project_id)
         studio.library.sync_project(project_id, final=True)
 
-    await asyncio.to_thread(register)
-    return {"path": relative, "size": size}
+        with studio.db.read() as session:
+            return session.scalar(select(Asset.id).where(Asset.project_id == project_id, Asset.path == relative))
+
+    return {"path": relative, "size": size, "asset_id": await asyncio.to_thread(register)}
 
 
 async def _receive(request: Request, temporary: Path, target: Path) -> int:
@@ -380,6 +382,20 @@ def start_plan(task_id: int, body: PlanStartIn, studio: S) -> dict:
 def stop_plan(task_id: int, studio: S) -> dict:
     """Let the running step finish, but start no further ones."""
     studio.stop_plan(task_id)
+    return get_task(task_id, studio)
+
+
+@router.post("/tasks/{task_id}/plan/close", tags=["tasks"])
+def close_plan(task_id: int, studio: S) -> dict:
+    """Put a plan away although steps are left. A running step still finishes; nothing is deleted."""
+    studio.close_plan(task_id)
+    return get_task(task_id, studio)
+
+
+@router.post("/tasks/{task_id}/plan/reopen", tags=["tasks"])
+def reopen_plan(task_id: int, studio: S) -> dict:
+    """Show a closed plan again. No step starts."""
+    studio.reopen_plan(task_id)
     return get_task(task_id, studio)
 
 

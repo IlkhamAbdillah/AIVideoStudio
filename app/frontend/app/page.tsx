@@ -3,7 +3,7 @@
 import { Plus } from "lucide-react";
 import Link from "next/link";
 import { Empty, Loading, PageHeader, Panel, Problem, Section } from "@/components/common";
-import { ProjectCard } from "@/components/project-card";
+import { ProjectCards } from "@/components/project-card";
 import { TaskList } from "@/components/tasks";
 import { buttonVariants } from "@/components/ui/button";
 import { Limits } from "@/components/usage";
@@ -28,7 +28,7 @@ export default function Dashboard() {
           </Section>
           {data.attention.length > 0 && <Section title="Needs your attention"><TaskList tasks={data.attention} showProject /></Section>}
           <Section title="Projects" action={<Link href="/projects" className="text-muted-foreground hover:text-foreground">All projects</Link>}>
-            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{data.projects.map((p) => <ProjectCard key={p.id} project={p} />)}</ul>
+            <ProjectCards projects={data.projects} />
           </Section>
         </div>
       )}

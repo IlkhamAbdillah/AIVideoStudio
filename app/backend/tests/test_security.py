@@ -167,7 +167,14 @@ def test_readonly_folders_are_checked(tmp_path):
     material = tmp_path / "material"
     material.mkdir()
     assert check_readonly_path(str(material), layout) == material
-    for bad in ("/", "/home", str(Path.home()), str(Path.home() / ".claude"), str(tmp_path), str(layout.database), "relative", str(tmp_path / "none")):
+    project = layout.projects / "project-001-x"
+    project.mkdir()
+    (layout.projects / ".trash/old").mkdir(parents=True)
+    assert check_readonly_path(str(project), layout) == project
+    assert check_readonly_path(r"\\wsl.localhost\Ubuntu" + str(project).replace("/", "\\"), layout) == project
+    trash = str(layout.projects / ".trash/old")
+    for bad in ("/", "/home", str(Path.home()), str(Path.home() / ".claude"), str(tmp_path), str(layout.database), str(layout.projects), trash,
+                "relative", str(tmp_path / "none")):  # fmt: skip
         with pytest.raises(StudioError):
             check_readonly_path(bad, layout)
 
@@ -181,6 +188,22 @@ def test_opening_a_folder_needs_confirmation_and_works(app, tmp_path):
     app.call("PUT", "/settings", json={**body, "confirm": True})
     task = app.run(app.project(), f"[[bash cat {material}/facts.txt]][[bash echo x > {material}/new.txt]]")
     assert "LAVA-FACT" in app.log(task) and not (material / "new.txt").exists()
+
+
+def test_another_project_can_be_opened_for_reading(app):
+    other, project = app.project("Other"), app.project()
+    folder = app.folder(other)
+    (folder / "scripts/facts.md").write_text("CABLE-FACT")
+    windows = r"\\wsl.localhost\Ubuntu" + str(folder).replace("/", "\\")
+    app.call("PUT", "/settings", json={"values": {"extra_readonly_paths": [windows]}, "confirm": True})
+    assert app.get("/settings")["values"]["extra_readonly_paths"] == [str(folder)]
+    task = app.run(project, f"[[bash cat {folder}/scripts/facts.md]][[bash echo x > {folder}/scripts/new.md]]")
+    assert "CABLE-FACT" in app.log(task) and not (folder / "scripts/new.md").exists()
+    prompt = next((app.root / "task_data").glob(f"task-{task['id']:06d}/attempt-1/control/prompt.md")).read_text()
+    assert f"- `{folder}`" in prompt
+    # Its folder is moved away on deletion. Tasks of other projects go on without it.
+    app.studio.delete_project(other["id"], "Other")
+    assert app.run(project, "[[bash echo still-works]]")["status"] == "completed"
 
 
 # ---- HTTP ----

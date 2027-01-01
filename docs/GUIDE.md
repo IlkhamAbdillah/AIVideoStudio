@@ -8,11 +8,23 @@ A request with the kind of work **New production** always starts with a plan. Cl
 
 - **Start step 1** carries out one step. **Run up to step 4** carries out all steps up to that one, one after the other.
 - Only the titles of the steps are shown. Click a title to read what is done in it. The description of a project opens the same way.
-- You find the open plan on the overview of the project and on the page of each of its tasks. The project shows it until every step is done.
+- You find the open plan on the overview of the project and on the page of each of its tasks. The project shows it until every step is done or the plan is closed.
 - A step that fails, is cancelled or needs your decision holds back the later ones. After your answer the series goes on; after a cancellation you start it again.
 - **Stop after this step** lets the running step finish and starts no more.
+- **Close plan** puts a plan away although steps are left. Nothing is deleted, and tasks and files stay. If you stopped a plan yourself, by cancelling a step or with **Stop after this step**, and then send another instruction, the app closes the plan for you. If you only pause between steps, the plan stays open.
+- To go on with a closed plan, open its task or one of its steps under **Tasks & logs** and choose **Open again**. Continuing a cancelled step opens it too.
 - **Change the plan** on the task page: say what should be different, and a new plan takes the place of the old one. This is possible until the first step has started. Later, give changes as a new instruction or as an answer to a step.
 - A step that Claude expects to work the CPU or GPU hard is marked, with the reason. This is Claude's estimate; the warning described [below](#warning-during-heavy-work) is measured.
+
+## Project thumbnail
+
+The overview of a project has a **Thumbnail**, which is then shown on its card instead of the pictures from the videos. The card is then as wide as the thumbnail, but never too narrow for its text.
+
+- **Upload picture** adds the file to `assets/thumbnails/` of the project and uses it.
+- To use a picture that is already in the project, also one that Claude made, open it under **Assets** and choose **Use as thumbnail**.
+- **Remove** takes the thumbnail away but keeps the file. If the file itself is deleted, the card shows the videos again.
+
+The thumbnail is for the app only. It is not built into a video or copied to the output folder.
 
 ## Global library
 
@@ -168,6 +180,15 @@ A Blender in `C:\Program Files\Blender Foundation` is found by itself; the newes
 
 Windows programs are not covered by the isolation, so a Blender script can reach all your files. Therefore you see each new script and allow it once per task. You can turn the question off in Settings, or [approve automatically](#approve-automatically). If the command that asked for Blender ends, for example at its time limit, the app stops that Blender too.
 
+## Folders tasks may read
+
+A task reads only its own project and the global library. To let it look into another folder, for example an earlier project, add the full path under **Settings > Folders tasks may read** and confirm.
+
+- Linux paths and Windows paths both work: `/home/me/…/projects/project-004-name`, `\\wsl.localhost\Ubuntu\home\me\…` or `C:\Users\me\Pictures`.
+- The setting applies to the tasks and chats of all projects. They can read the folder, but not write there.
+- You can open single projects, not the whole `projects/` folder.
+- Tasks go on without a folder that no longer exists. After moving a project to another drive, enter its new path.
+
 ## Files and backup
 
 You may add or change project files yourself; the app notices. Deleting a project moves its folder to `projects/.trash` (for a stored project, to `.trash` beside it). Nothing empties that folder.
@@ -177,7 +198,7 @@ You may add or change project files yourself; the app notices. Deleting a projec
 ## Security
 
 - The server accepts only this computer and asks for the access key.
-- The kernel limits each task: it can write in its own project only, and cannot read other projects, your home folder, or the app's keys and database.
+- The kernel limits each task: it can write in its own project only, and cannot read other projects unless you [open them](#folders-tasks-may-read), your home folder, or the app's keys and database.
 - Deleting files, installing software and running scripts in Blender for Windows need your permission by default. Automatic approval removes this check: a Blender script could then reach all your files without you seeing it first. Administrator commands, remote logins, containers and service control are refused.
 
 Known limits are listed in [docs/ARCHITECTURE.md](ARCHITECTURE.md#risks-and-limits).

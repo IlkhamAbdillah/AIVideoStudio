@@ -117,7 +117,7 @@ function PreferencesForm({ saved }: { saved: Preferences }) {
           {toggle("auto_approve", "Approve automatically, one program at a time", "Answers the questions above for you. The next program starts when the one before has finished, so the computer stays usable.")}
           {toggle("allow_web", "Allow web access", "For research and downloads. When off, web search is removed and download commands are refused.")}
           <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Folders tasks may read" hint="One full path per line, for example a shared picture library. Tasks can never write there."><Textarea rows={3} value={v.extra_readonly_paths.join("\n")} onChange={(e) => set({ extra_readonly_paths: e.target.value ? e.target.value.split("\n") : [] })} className="font-mono text-xs" /></Field>
+            <Field label="Folders tasks may read" hint="One full path per line, for example a shared picture library or the folder of another project. Windows paths work too. The tasks and chats of all projects can read these folders, but only a project’s own tasks can write in it."><Textarea rows={3} value={v.extra_readonly_paths.join("\n")} onChange={(e) => set({ extra_readonly_paths: e.target.value ? e.target.value.split("\n") : [] })} className="font-mono text-xs" /></Field>
             {number("approval_timeout_minutes", "Wait for your approval, in minutes", "After that the action is refused.", { min: 1 })}
           </div>
         </Panel>

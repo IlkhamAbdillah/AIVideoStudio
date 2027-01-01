@@ -155,6 +155,7 @@ def project(studio: Studio, session: Session, p: Project, *, full: bool = False)
     last = session.scalar(select(Task).where(Task.project_id == p.id).order_by(Task.id.desc()))
     counts = dict(session.execute(select(Asset.kind, func.count()).where(Asset.project_id == p.id, Asset.missing_at.is_(None)).group_by(Asset.kind)).all())
     changed = session.scalar(select(func.max(Asset.updated_at)).where(Asset.project_id == p.id))
+    picture = session.get(Asset, p.thumbnail_asset_id) if p.thumbnail_asset_id else None
     times = [t for t in (p.updated_at, changed, last and (last.finished_at or last.started_at or last.created_at)) if t]
     out = {
         "id": p.id, "name": p.name, "description": p.description, "instructions": p.instructions, "archived": p.archived_at is not None,
@@ -162,6 +163,7 @@ def project(studio: Studio, session: Session, p: Project, *, full: bool = False)
         "active_tasks": [task(studio, session, t) for t in (running or active)[:4]], "queued": len(active) - len(running),
         "last_task": task(studio, session, last) if last else None, "file_counts": counts, "folder": display_path(studio.library.root(p)),
         "output": display_path(studio.output_dir() / p.dir_name), "stored": bool(p.location),
+        "thumbnail": asset(picture) if picture and picture.missing_at is None else None,
     }  # fmt: skip
     if full:
         recent = session.scalars(
@@ -169,9 +171,8 @@ def project(studio: Studio, session: Session, p: Project, *, full: bool = False)
             .order_by(Asset.updated_at.desc()).limit(12)
         )  # fmt: skip
         out["recent_files"] = [asset(a) for a in recent]
-        latest = session.scalar(select(Task).where(Task.project_id == p.id, Task.planning.is_(True)).order_by(Task.id.desc()).limit(1))
-        plan = plans.view(session, latest) if latest and latest.status in ("planned", "completed") else None
-        out["plan"] = plan if plan and plan["next"] else None  # only while steps are left
+        plan = plans.open_plan(session, p.id)
+        out["plan"] = plans.view(session, plan) if plan else None
     return out
 
 

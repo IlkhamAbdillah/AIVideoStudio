@@ -380,7 +380,7 @@ class Runner:
         run.sandbox = TaskSandbox(self.env, self.layout, folder, run.project_dir, run.writable, preferences.extra_readonly_paths,
                                   tmp=kept, command_minutes=preferences.command_timeout_minutes)  # fmt: skip
         shared = [self.layout.global_rules.resolve(), self.layout.global_library.resolve()]
-        run.extra_read = [Path(p).resolve() for p in preferences.extra_readonly_paths] + shared
+        run.extra_read = run.sandbox.extra + shared
         run.policy = Rules(run.project_dir.resolve(), run.sandbox.tmp.resolve(), preferences.confirm_deletes, preferences.confirm_installs,
                            preferences.allow_web)  # fmt: skip
         names = [str(w.relative_to(run.project_dir)) for w in run.writable]
@@ -390,6 +390,7 @@ class Runner:
         system.write_text(context.system_prompt(current_rules, tools, names, len(cpus), library, preferences.command_timeout_minutes, run.planning), "utf-8")
         if not run.planning:
             prompt += context.folders_note(names, kept=kept is not None)
+        prompt += context.opened_note(run.sandbox.extra)
         (run.sandbox.control / "prompt.md").write_text(prompt, "utf-8")
         environment = run.sandbox.prepare(
             info.path,

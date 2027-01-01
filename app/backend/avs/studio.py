@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import chains, context, global_library, plans, rules
+from . import chains, context, global_library, media, plans, rules
 from .activity import record
 from .adapters.registry import Registry
 from .chat import Chats
@@ -197,12 +197,16 @@ class Studio:
             project = self.project(session, project_id)
             if project_id in self.library.paused:
                 self.storage.require_workspace(project)
-            changes = data.model_dump(exclude_unset=True, exclude={"formats", "archived"})
+            changes = data.model_dump(exclude_unset=True, exclude={"formats", "archived", "thumbnail_asset_id"})
             for name, value in changes.items():
                 if value is not None:
                     setattr(project, name, value)
             if data.formats:
                 self._apply_formats(session, project, data.formats)
+            if "thumbnail_asset_id" in data.model_fields_set:
+                if data.thumbnail_asset_id is not None:
+                    self._require_picture(session, project_id, data.thumbnail_asset_id)
+                project.thumbnail_asset_id = data.thumbnail_asset_id
             if data.archived is not None and data.archived != bool(project.archived_at):
                 if data.archived and self._active(session, project_id):
                     raise conflict("This project has tasks that are queued or running.", "Cancel them first.")
@@ -212,6 +216,15 @@ class Studio:
                    fields=sorted(data.model_dump(exclude_unset=True)))  # fmt: skip
         write_project_files(self.db, self.library, project_id)
         self.bus.publish("project", project_id=project_id)
+
+    @staticmethod
+    def _require_picture(session: Session, project_id: int, asset_id: int) -> None:
+        asset = session.get(Asset, asset_id)
+        if asset is None or asset.project_id != project_id or asset.missing_at:
+            raise not_found("The picture")
+        readable = asset.path.lower().endswith(".svg") or (asset.media or {}).get("width") or not media.available()
+        if asset.kind != "image" or not readable:
+            raise invalid("This file is not a picture that can be shown.", "Choose a PNG, JPEG or WebP file.")
 
     @staticmethod
     def _active(session: Session, project_id: int) -> int:
@@ -273,6 +286,8 @@ class Studio:
                 scope="project" if data.type == "production" else data.scope, scene_ref=data.scene_ref, request_key=data.request_key,
                 planning=data.type == "production",  # always: the user sees a plan before anything is made
             )  # fmt: skip
+            if (plan := plans.open_plan(session, project_id)) and plans.stopped(session, plan):
+                self._close_plan(session, project, plan)  # the user stopped it and now goes another way
             self._add_task(session, project, task, data.affected_files)
         self._queued(task)
         return task.id, True
@@ -314,6 +329,7 @@ class Studio:
                 raise conflict("Only failed or cancelled tasks can be retried.")
             self.storage.require_workspace(self.project(session, task.project_id))
             self._requeue(session, task, mode)
+            self._resume_plan(session, task)
         self._queued(task)
 
     @staticmethod
@@ -403,6 +419,7 @@ class Studio:
         if parent.status == "planned":
             parent.status = "completed"  # the new plan takes its place
         self._add_task(session, project, task, [])
+        self._resume_plan(session, task)
         return task
 
     # ---- plans ----
@@ -418,7 +435,7 @@ class Studio:
             task = plans.task_of(session, plan, number)
             if task and task.status == "needs_input":
                 raise conflict(f"Step {number} needs your decision first.", f"Answer it in task {chains.number(session, task.id)}.")
-            plan.plan_until, plan.status = until, "completed"
+            plan.plan_until, plan.status, plan.plan_closed_at = until, "completed", None
             if task is None:
                 task = plans.step_task(session, plan, number)
                 self._add_task(session, project, task, [])
@@ -435,6 +452,46 @@ class Studio:
             plan = self.task(session, task_id)
             plan.plan_until = None
         self.bus.publish("task", task_id=plan.id, project_id=plan.project_id, status=plan.status)
+
+    def close_plan(self, task_id: int) -> None:
+        with self.db.write() as session:
+            plan = self.task(session, task_id)
+            plans.require_unfinished(session, plan)
+            if not plan.plan_closed_at:
+                self._close_plan(session, self.project(session, plan.project_id), plan)
+        self.bus.publish("task", task_id=plan.id, project_id=plan.project_id, status=plan.status)
+
+    @staticmethod
+    def _close_plan(session: Session, project: Project, plan: Task) -> None:
+        plan.plan_closed_at, plan.plan_until = now(), None
+        if plan.status == "planned":  # no step was started, so nothing waits for the user any more
+            plan.status = "completed"
+            for row in project.formats:
+                if row.status == "planned" and row.status_task_id == plan.id:
+                    final = select(VideoOutput.id).where(VideoOutput.project_id == project.id, VideoOutput.format == row.kind, VideoOutput.kind == "final")
+                    row.status = "ready" if session.scalar(final.limit(1)) else "not_started"
+        record(session, "task", f"The plan of task {plan.id} was closed.", project_id=project.id, task_id=plan.id)
+
+    def reopen_plan(self, task_id: int) -> None:
+        with self.db.write() as session:
+            plan = self.task(session, task_id)
+            plans.require_unfinished(session, plan)
+            if plan.plan_closed_at:
+                # The step to go on with. It does not start by this, but the plan no longer counts as stopped.
+                plan.plan_closed_at, plan.plan_until = None, plans.next_step(session, plan)
+                if plans.task_of(session, plan, 1) is None:
+                    plan.status = "planned"
+                    for row in self.project(session, plan.project_id).formats:
+                        if row.status_task_id == plan.id:
+                            row.status = "planned"
+                record(session, "task", f"The plan of task {plan.id} was opened again.", project_id=plan.project_id, task_id=plan.id)
+        self.bus.publish("task", task_id=plan.id, project_id=plan.project_id, status=plan.status)
+
+    @staticmethod
+    def _resume_plan(session: Session, task: Task) -> None:
+        """Work on a step takes up its plan again, up to this step."""
+        if task.plan_task_id and (plan := session.get(Task, task.plan_task_id)):
+            plan.plan_closed_at, plan.plan_until = None, plan.plan_until or task.plan_step
 
     def _continue_plan(self, session: Session, task: Task) -> None:
         """Called inside the write that completes `task`."""

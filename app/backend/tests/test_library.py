@@ -143,6 +143,31 @@ def test_uploads_never_replace(app):
     assert not list((app.folder(project) / "references/characters").glob(".upload*"))
 
 
+def test_project_thumbnail(app, tmp_path):
+    project, other = app.project(), app.project("Other")
+    picture = tmp_path / "cover.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x36", "-frames:v", "1", str(picture)], check=True)
+    url = f"/projects/{project['id']}"
+
+    def add(name: str, content: bytes) -> int:
+        return app.call("PUT", f"{url}/files", 201, params={"folder": "assets/thumbnails", "name": name}, content=content)["asset_id"]
+
+    def choose(asset: int | None, status=200, target=url) -> dict:
+        return app.call("PATCH", target, status, json={"thumbnail_asset_id": asset})
+
+    assert project["thumbnail"] is None
+    good, text, broken = add("cover.png", picture.read_bytes()), add("a.txt", b"x"), add("bad.png", b"no picture")
+    assert choose(good)["thumbnail"]["path"] == "assets/thumbnails/cover.png"
+    choose(text, 422)
+    choose(broken, 422)
+    choose(good, 404, f"/projects/{other['id']}")
+    assert app.call("PATCH", url, json={"description": "x"})["thumbnail"]["id"] == good, "other changes keep it"
+    assert choose(None)["thumbnail"] is None and (app.folder(project) / "assets/thumbnails/cover.png").exists()
+    choose(good)
+    (app.folder(project) / "assets/thumbnails/cover.png").unlink()
+    app.until(lambda: app.get(url)["thumbnail"] is None)
+
+
 def test_library_filters_and_previews(app):
     project = app.project()
     folder = app.folder(project)

@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Empty, Loading, PageHeader, Problem } from "@/components/common";
-import { ProjectCard } from "@/components/project-card";
+import { ProjectCards } from "@/components/project-card";
 import { NewProject } from "@/components/project-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,7 @@ function Projects() {
         {create}
       </PageHeader>
       {error ? <Problem error={error} retry={() => mutate()} /> : !shown ? <Loading /> : shown.length ? (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{shown.map((p) => <ProjectCard key={p.id} project={p} />)}</ul>
+        <ProjectCards projects={shown} />
       ) : <Empty action={!archived && !search && create}>{search ? "No project matches this search." : archived ? "No project is archived." : "There are no projects yet."}</Empty>}
       <NewProject open={creating} onOpenChange={setCreating} />
     </>

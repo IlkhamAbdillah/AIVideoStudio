@@ -10,6 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .paths import linux_path
+
 REPO = Path(__file__).resolve().parents[3]
 AGENT_TOOLS = REPO / "app" / "agent_tools"
 
@@ -130,6 +132,7 @@ class Preferences(BaseModel):
     @field_validator("extra_readonly_paths")
     @classmethod
     def _absolute(cls, paths: list[str]) -> list[str]:
+        paths = [linux_path(p) for p in paths]
         for path in paths:
             if not Path(path).is_absolute():
                 raise ValueError(f"{path} is not an absolute path")

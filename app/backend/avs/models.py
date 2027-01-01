@@ -37,6 +37,7 @@ class Project(Base):
     instructions: Mapped[str] = mapped_column(Text, default="")
     dir_name: Mapped[str] = mapped_column(String(120), unique=True)
     location: Mapped[str | None] = mapped_column(Text)  # full path when moved to another drive
+    thumbnail_asset_id: Mapped[int | None]  # a picture of this project, chosen by the user
     created_at: Mapped[datetime] = mapped_column(default=now)
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
     archived_at: Mapped[datetime | None]
@@ -94,6 +95,7 @@ class Task(Base):
     plan_step: Mapped[int | None]  # from 1
     answers: Mapped[list | None]  # what the user decided when the task asked: message, at, attempt, asked, request_key
     plan_until: Mapped[int | None]  # on the planning task: steps up to this one start by themselves
+    plan_closed_at: Mapped[datetime | None]  # on the planning task: the user is done with it, although steps are left
     not_before: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=now)
     started_at: Mapped[datetime | None]

@@ -1,6 +1,6 @@
 "use client";
 
-import { Braces, Download, File, FileCode, FileText, Film, Image as ImageIcon, Music } from "lucide-react";
+import { Braces, Download, File, FileCode, FileText, Film, Image as ImageIcon, ImageUp, Music } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { cn } from "cn";
@@ -9,7 +9,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, contentUrl, query, thumbUrl, type Asset, type AssetDetail } from "@/lib/api";
 import { bytes, clock, exact, when } from "@/lib/format";
-import { useAction, useApi } from "@/lib/hooks";
+import { refresh, useAction, useApi } from "@/lib/hooks";
 
 const ICONS = { image: ImageIcon, audio: Music, video: Film, document: FileText, data: Braces, code: FileCode } as Record<string, typeof File>;
 
@@ -82,6 +82,7 @@ function AssetView({ id }: { id: number }) {
           {!a.missing && (
             <div className="flex flex-wrap gap-2">
               <a href={contentUrl(a, shown, true)} className={buttonVariants({ size: "sm", variant: "outline" })}><Download /> Download</a>
+              {a.kind === "image" && <Button size="sm" variant="outline" disabled={!!busy} onClick={() => run("thumbnail", async () => { await api(`/projects/${a.project_id}`, { method: "PATCH", body: { thumbnail_asset_id: a.id } }); await refresh("/projects", "/overview"); }, "Used as the thumbnail of the project")}><ImageUp /> Use as thumbnail</Button>}
               <OpenFolder projectId={a.project_id} path={a.path} label="Show file" />
               <CopyButton text={a.location.windows_path ?? a.location.path} />
             </div>

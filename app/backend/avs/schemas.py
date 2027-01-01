@@ -52,6 +52,7 @@ class ProjectPatch(Body):
     instructions: str | None = Field(None, max_length=20000)
     formats: list[FormatIn] | None = Field(None, max_length=2)
     archived: bool | None = None
+    thumbnail_asset_id: int | None = Field(None, description="A picture of this project. null removes the thumbnail, but not the file.")
 
 
 class TaskIn(Body):

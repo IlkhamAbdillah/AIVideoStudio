@@ -39,6 +39,28 @@ def next_step(session: Session, plan: Task) -> int | None:
     return None
 
 
+def open_plan(session: Session, project_id: int) -> Task | None:
+    """The newest plan of a project, while steps are left and the user has not closed it."""
+    plan = session.scalar(select(Task).where(Task.project_id == project_id, Task.planning.is_(True)).order_by(Task.id.desc()).limit(1))
+    if plan is None or plan.plan_closed_at or plan.status not in ("planned", DONE) or next_step(session, plan) is None:
+        return None
+    return plan
+
+
+def stopped(session: Session, plan: Task) -> bool:
+    """The user cancelled a step or stopped the series. A series that only reached the chosen step keeps `plan_until`."""
+    return plan.plan_until is None and task_of(session, plan, 1) is not None
+
+
+def require_unfinished(session: Session, plan: Task) -> None:
+    if not plan.planning or plan.status not in ("planned", DONE) or not steps(plan):
+        raise conflict("This task has no finished plan.")
+    if newer := replaced_by(session, plan):
+        raise conflict(f"This plan was replaced by the one in task {newer}.")
+    if next_step(session, plan) is None:
+        raise conflict("All steps of this plan are done.")
+
+
 def require_startable(session: Session, plan: Task, until: int) -> int:
     """The number of the step to start. Raises when the plan cannot go on."""
     if not plan.planning or plan.status not in ("planned", DONE) or not steps(plan):
@@ -74,7 +96,7 @@ def view(session: Session, plan: Task) -> dict | None:
         listed.append({**step, "number": number, "task_id": chains.number(session, task.id) if task else None, "status": task.status if task else None})
     return {
         "task_id": chains.number(session, plan.id), "until": plan.plan_until, "next": next_step(session, plan),
-        "replaced_by": chains.number(session, replaced_by(session, plan)), "steps": listed,
+        "replaced_by": chains.number(session, replaced_by(session, plan)), "closed": plan.plan_closed_at is not None, "steps": listed,
     }  # fmt: skip
 
 

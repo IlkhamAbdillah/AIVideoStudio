@@ -273,10 +273,10 @@ class Chats:
 
         sandbox = TaskSandbox(self.env, self.layout, self._folder(turn.chat_id), root, [], preferences.extra_readonly_paths)
         shared = [self.layout.global_rules.resolve(), self.layout.global_library.resolve()]
-        turn.readable = [Path(p).resolve() for p in preferences.extra_readonly_paths] + shared
+        turn.readable = sandbox.extra + shared
         turn.rules = Rules(root.resolve(), sandbox.tmp.resolve(), allow_web=preferences.allow_web)
         system_file = sandbox.control / "system_prompt.md"
-        system_file.write_text(system, "utf-8")
+        system_file.write_text(system + context.opened_note(sandbox.extra), "utf-8")
         marker = f"chat-{turn.chat_id}"
         environment = sandbox.prepare(
             info.path,

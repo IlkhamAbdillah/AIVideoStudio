@@ -85,6 +85,61 @@ test("a new production is planned first, and its steps start on request", async 
   await expect(page.getByRole("heading", { name: "Plan", exact: true })).toHaveCount(0);
 });
 
+test("a plan can be closed and opened again", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Closed plan", ["long"]);
+  await call(page, "POST", `/projects/${p.id}/tasks`, { type: "production", target_format: "long", instruction: "One [[write scripts/a.md|one]] --- Two [[write work/b.md|two]]" });
+  await page.goto(`/project?id=${p.id}`);
+  await page.getByRole("button", { name: "Start step 1" }).click();
+  await expect(page.getByText("1 of 2 steps done")).toBeVisible();
+  await page.goto(`/project?id=${p.id}`);
+  await page.getByRole("button", { name: "Close plan" }).click();
+  await expect(page.getByRole("heading", { name: "Plan", exact: true })).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByText("This plan is closed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start step 2" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open again" }).click();
+  await expect(page.getByRole("button", { name: "Start step 2" })).toBeVisible();
+});
+
+test("a project gets a thumbnail", async ({ page }) => {
+  await signIn(page);
+  const p = await project(page, "Pictured", ["long"]);
+  await page.goto(`/project?id=${p.id}`);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.getByLabel("Thumbnail picture").setInputFiles({ name: "cover.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByAltText("Project thumbnail")).toBeVisible();
+  await page.screenshot({ path: "test-results/thumbnail.png", fullPage: true });
+  await page.goto("/projects");
+  await expect(page.getByRole("link", { name: /Pictured/ }).locator("img")).toHaveAttribute("src", /\/api\/assets\/\d+\/preview/);
+  await page.goto(`/project?id=${p.id}`);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByAltText("Project thumbnail")).toHaveCount(0);
+  await page.getByRole("button", { name: /^cover.png/ }).click();
+  await page.getByRole("button", { name: "Use as thumbnail" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByAltText("Project thumbnail")).toBeVisible();
+});
+
+test("a card is as wide as its thumbnail", async ({ page }) => {
+  await signIn(page);
+  for (const [name, width, height] of [["Wide picture with quite a long project name", 640, 360], ["Tall picture", 360, 640]] as const) {
+    const p = await project(page, name);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="teal"/></svg>`;
+    const added = await page.request.put(`/api/projects/${p.id}/files?folder=assets/thumbnails&name=a.svg`, { data: svg, headers: { Origin: new URL(page.url()).origin } });
+    await call(page, "PATCH", `/projects/${p.id}`, { thumbnail_asset_id: (await added.json()).asset_id });
+  }
+  await project(page, "No picture");
+  await page.goto("/projects");
+  const card = (name: RegExp) => page.getByRole("link", { name });
+  const width = async (name: RegExp) => (await card(name).boundingBox())!.width;
+  await expect.poll(async () => Math.round((await card(/Wide picture/).locator("img").boundingBox())!.width)).toBe(284);
+  expect(await width(/Wide picture/)).toBeCloseTo(286.4, 0);
+  expect(await width(/Tall picture/)).toBe(208);
+  expect(await width(/No picture/)).toBeGreaterThan(320);
+  await page.screenshot({ path: "test-results/cards.png" });
+});
+
 test("the global library holds characters that rules can name", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Global library" }).click();

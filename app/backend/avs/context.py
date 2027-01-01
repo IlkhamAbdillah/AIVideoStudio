@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from .models import Asset, Project, Task, VideoOutput
 from .paths import FORMAT_DIRS
@@ -220,7 +221,8 @@ Your working directory is the project folder. Use paths relative to it.
 
 You can write to: {writable}, and to `$TMPDIR`. The app opened exactly these folders before you started, so there is no need to test them.
 Everything else in the project is read-only: rule files, `references/`, `revisions/`, `logs/`. Outside the project you can only
-read the global library. If a command is refused, do not look for a way around it; work without it or report it.
+read the global library and the folders that the request lists as opened by the user.
+If a command is refused, do not look for a way around it; work without it or report it.
 
 - Put drafts and intermediate files in `$TMPDIR`. Put source projects that are needed again (for example Remotion code) in `work/`.
 - Never overwrite a finished file. Give a changed asset a new version name such as `scene_004_v2.png`.
@@ -454,6 +456,14 @@ def resume_prompt(task: Task, reason: str) -> str:
         "The rules in your system prompt are the current ones. "
         f"The request was:\n\n{task.instruction.strip()}\n" + decisions(task)
     )
+
+
+def opened_note(folders: list[Path]) -> str:
+    """The folders from Settings, which may be other projects."""
+    if not folders:
+        return ""
+    lines = "\n".join(f"- `{folder}`" for folder in folders)
+    return f"\n## Other folders the user opened for reading\n\n{lines}\n\nYou can read them by their full path, but never write there.\n"
 
 
 def folders_note(writable: list[str], *, kept: bool) -> str:

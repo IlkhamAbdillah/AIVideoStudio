@@ -23,7 +23,7 @@ export type PlanStep = {
   number: number; title: string; work: string; result: string; load: "light" | "cpu" | "gpu" | "cpu_and_gpu"; load_note: string;
   task_id: number | null; status: string | null;
 };
-export type Plan = { task_id: number; until: number | null; next: number | null; replaced_by: number | null; steps: PlanStep[] };
+export type Plan = { task_id: number; until: number | null; next: number | null; replaced_by: number | null; closed: boolean; steps: PlanStep[] };
 export type Execution = {
   id: number; attempt: number; mode: string; pid: number | null; session_id: string | null; cli_version: string | null; model: string | null;
   command: string[] | null; log_file: string | null; status: string; exit_code: number | null; stderr: string | null;
@@ -61,7 +61,7 @@ export type AssetDetail = Asset & {
 };
 export type Project = {
   id: number; name: string; description: string; instructions: string; archived: boolean; created_at: string; last_activity: string; status: string;
-  formats: ProjectFormat[]; active_tasks: Task[]; queued: number; last_task: Task | null; file_counts: Record<string, number>; folder: Location; output: Location; stored: boolean;
+  formats: ProjectFormat[]; active_tasks: Task[]; queued: number; last_task: Task | null; file_counts: Record<string, number>; folder: Location; output: Location; stored: boolean; thumbnail: Asset | null;
   recent_files?: Asset[]; plan?: Plan | null;
 };
 export type Rule = {

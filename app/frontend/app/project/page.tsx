@@ -11,6 +11,7 @@ import { Chats } from "@/components/chat";
 import { Confirm, Empty, Fold, Loading, OpenFolder, OpenOutput, PageHeader, Panel, PathLine, Problem, Section } from "@/components/common";
 import { Instruct } from "@/components/instruct";
 import { ProjectForm } from "@/components/project-form";
+import { ProjectThumbnail } from "@/components/project-thumbnail";
 import { PlanSteps } from "@/components/plan";
 import { RuleFiles } from "@/components/rules";
 import { Status } from "@/components/status";
@@ -92,6 +93,7 @@ function Overview({ p }: { p: Project }) {
           </Section>
         ))}
       </div>
+      <ProjectThumbnail project={p} />
       {p.last_task && !p.last_task.active && <Section title="Last task"><TaskList tasks={[p.last_task]} /></Section>}
       <Section title="Recent files" action={<Link href={`/project?id=${p.id}&tab=assets`} className="text-muted-foreground hover:text-foreground">All files</Link>}>
         {p.recent_files?.length ? <AssetGrid assets={p.recent_files} /> : <Empty>Files appear here as soon as Claude creates them.</Empty>}

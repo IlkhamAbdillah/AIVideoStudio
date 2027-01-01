@@ -1,6 +1,6 @@
 "use client";
 
-import { Cpu, Play, Square } from "lucide-react";
+import { Cpu, Play, Square, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "cn";
@@ -22,17 +22,30 @@ export function PlanSteps({ plan, readOnly }: { plan: Plan; readOnly?: boolean }
   const working = !!current?.status && !ENDED.includes(current.status);
   const waits = current?.status === "needs_input";
   const until = working ? Math.max(plan.until ?? 0, next!) : null; // the last step that starts without another click
-  const fixed = readOnly || !!plan.replaced_by || next === null || waits;
+  const fixed = readOnly || !!plan.replaced_by || plan.closed || next === null || waits;
   const start = (step: number) => run("start", async () => {
     const task = await api<TaskDetail>(`/tasks/${plan.task_id}/plan/start`, { body: { until: step } });
     await refresh("/tasks", "/projects", "/overview");
     if (!working) router.push(`/task?id=${task.id}`);
   }, step === next ? `Step ${step} started` : `Claude will work up to step ${step}`);
   const stop = () => run("stop", async () => { await api(`/tasks/${plan.task_id}/plan/stop`, { method: "POST" }); await refresh("/tasks", "/projects"); }, "Later steps wait for you");
+  const change = (what: "close" | "reopen", message: string) => run(what, async () => { await api(`/tasks/${plan.task_id}/plan/${what}`, { method: "POST" }); await refresh("/tasks", "/projects", "/overview"); }, message);
+  const open = !plan.replaced_by && !plan.closed && next !== null;
   const done = plan.steps.filter((s) => s.status === "completed").length;
   return (
-    <Section title="Plan" action={<span className="text-muted-foreground tabular-nums">{done} of {plan.steps.length} steps done</span>}>
+    <Section title="Plan" action={
+      <span className="flex items-center gap-3">
+        <span className="text-muted-foreground tabular-nums">{done} of {plan.steps.length} steps done</span>
+        {open && !working && !readOnly && <Button size="xs" variant="ghost" disabled={!!busy} title="Put this plan away. Its files and tasks stay." onClick={() => change("close", "Plan closed. You can open it again on its task page.")}><X /> Close plan</Button>}
+      </span>
+    }>
       {plan.replaced_by && <p className="mb-3 text-muted-foreground">This plan was replaced by the one in <Link className="underline" href={`/task?id=${plan.replaced_by}`}>task {plan.replaced_by}</Link>.</p>}
+      {plan.closed && !plan.replaced_by && next !== null && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-muted-foreground">
+          <p>This plan is closed. The steps that are left will not run.</p>
+          {!readOnly && <Button size="xs" variant="outline" disabled={!!busy} onClick={() => change("reopen", "Plan opened again")}>Open again</Button>}
+        </div>
+      )}
       <Panel>
         <ol>
           {plan.steps.map((s) => (

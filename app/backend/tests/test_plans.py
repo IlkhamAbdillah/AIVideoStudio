@@ -127,6 +127,54 @@ def test_a_plan_can_be_changed_before_it_starts(app):
     assert "Later the user added: Shorter" in prompt and "Script" in prompt
 
 
+def shown(app, project):
+    return app.get(f"/projects/{project['id']}")["plan"]
+
+
+def test_another_instruction_closes_a_stopped_plan(app):
+    plan = plan_of(app, project := app.project(), "Slow [[unless work/ok|sleep 30]] --- Next [[write work/c.md|x]] --- Last [[write work/d.md|x]]")
+    step = app.wait(start(app, plan, 3), ("running",))
+    app.post(f"/tasks/{step['id']}/cancel")
+    app.wait(step)
+    assert shown(app, project)["next"] == 1, "stopping alone keeps the plan"
+    app.run(project, "Something else [[write work/x.md|x]]")
+    assert shown(app, project) is None
+    assert app.get(f"/tasks/{plan['id']}")["plan"]["closed"] and states(app, plan) == ["cancelled", None, None]
+    (app.folder(project) / "work/ok").touch()
+    app.post(f"/tasks/{step['id']}/retry", {"mode": "resume"})
+    app.wait(step)
+    assert shown(app, project)["next"] == 2, "going on with a step opens the plan again"
+    app.run(project, "A small change [[write work/y.md|x]]")
+    assert shown(app, project)["next"] == 2, "a plan that only waits stays open"
+    app.post(f"/tasks/{plan['id']}/plan/stop")
+    app.run(project, "Another way [[write work/z.md|x]]")
+    assert shown(app, project) is None
+    app.post(f"/tasks/{plan['id']}/plan/reopen")
+    app.run(project, "One more change [[write work/w.md|x]]")
+    assert shown(app, project)["next"] == 2
+
+
+def test_a_closed_plan_can_be_opened_again(app):
+    plan = plan_of(app, project := app.project())
+    closed = app.post(f"/tasks/{plan['id']}/plan/close")
+    assert closed["plan"]["closed"] and shown(app, project) is None
+    assert app.get("/overview")["attention"] == [] and app.get(f"/projects/{project['id']}")["status"] == "not_started"
+    assert app.post(f"/tasks/{plan['id']}/plan/reopen")["status"] == "planned"
+    assert shown(app, project)["next"] == 1 and app.get(f"/projects/{project['id']}")["status"] == "planned"
+    app.post(f"/tasks/{plan['id']}/plan/close")
+    start(app, plan, 3)
+    app.until(lambda: states(app, plan) == ["completed"] * 3)
+    app.post(f"/tasks/{plan['id']}/plan/close", status=409)
+
+
+def test_closing_during_a_step_starts_no_more(app):
+    plan = plan_of(app, project := app.project(), "Slow [[sleep 2]] --- Next [[write work/c.md|x]]")
+    step = app.wait(start(app, plan, 2), ("running",))
+    app.post(f"/tasks/{plan['id']}/plan/close")
+    assert app.wait(step)["status"] == "completed"
+    assert states(app, plan) == ["completed", None] and shown(app, project) is None
+
+
 def test_heavy_processor_use_is_reported_with_its_time(app):
     app.studio.heavy.interval = 0.3
     app.call("PUT", "/settings", json={"values": {"cpu_percent": 10}})

@@ -51,7 +51,7 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 - **From instruction to finished video**, in long-form (16:9), short-form (9:16) or both. Each format is composed separately, not cropped from the other.
 - **Project chat** for ideas, scripts and feedback. Claude knows the project but can only read there. Rules it suggests are saved with one button. Videos are made only from instructions.
 - **Global chat** for ideas for new projects and for changing the global rules. One button turns an idea into a project, another saves a rule.
-- **A plan before every new production.** Claude first writes the steps and makes nothing. You start them one by one, or up to the step you choose.
+- **A plan before every new production.** Claude first writes the steps and makes nothing. You start them one by one, or up to the step you choose. A plan you no longer need can be closed.
 - **Global library** of characters, places, styles and sounds that every project can use and global rules can name. Music and sound effects that Claude makes are added by themselves and used again.
 - **Warning during heavy work:** every page shows when a task works the processor or graphics card hard, and since when.
 - **Token information** for every chat answer and the whole chat, with the state of your Claude limits when Claude Code reports it.
@@ -63,6 +63,7 @@ Claude Code can already make a video from a terminal. Over many videos and revis
 - **A limit for the processor:** tasks use at most half of the CPU cores, or the share you choose.
 - **CPU, GPU and RAM graphs** while a task runs, as in Task Manager.
 - **Asset library** with previews, search and file history.
+- **A thumbnail for each project**, uploaded or chosen from its pictures.
 - **Checked results:** the size, frame rate and codec of a finished video are checked before a task counts as completed.
 - **Isolated tasks:** the Linux kernel stops a task from reading other projects or writing outside its own.
 - **Narration, sound effects and music** through AI Voice Studio, narration with **Fish Audio** voices through the connector of your Claude account or your own API key, and **3D animation** with Blender on Linux or Windows.

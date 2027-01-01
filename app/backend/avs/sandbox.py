@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .config import AGENT_TOOLS, Env, Layout
 from .errors import invalid
-from .paths import FORMAT_DIRS, SHARED_DIRS
+from .paths import FORMAT_DIRS, SHARED_DIRS, linux_path
 
 LAUNCHER = AGENT_TOOLS / "sandbox_exec.py"
 SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/sys", "/var/lib", "/var/cache",
@@ -46,12 +46,18 @@ def landlock_abi() -> int:
 
 
 def check_readonly_path(raw: str, layout: Layout) -> Path:
-    """An extra folder that tasks may read. Refuses anything that would defeat the sandbox."""
-    path = Path(raw).expanduser()
+    """An extra folder that tasks may read. Refuses anything that would defeat the sandbox.
+
+    The user may open single projects, but not the folder of all of them or its trash."""
+    path = Path(linux_path(raw))
     if not path.is_absolute() or not path.is_dir():
         raise invalid(f"{raw} is not an existing folder.", "Enter the full path of a folder.")
     real, home = path.resolve(), Path.home().resolve()
-    private = [home / n for n in FORBIDDEN_HOME] + [layout.database, layout.config, layout.projects, layout.task_data]
+    projects = layout.projects.resolve()
+    private = [home / n for n in FORBIDDEN_HOME] + [layout.database, layout.config, layout.task_data]
+    if real != projects and real.is_relative_to(projects) and not real.relative_to(projects).parts[0].startswith("."):
+        return real
+    private.append(projects)
     if real == Path("/") or real == home or home.is_relative_to(real):
         raise invalid(f"{raw} is too broad.", "Choose the folder that holds the material, not one above it.")
     for item in private:
@@ -76,7 +82,8 @@ class TaskSandbox:
         self.control, self.tmp, self.command_minutes = folder / "control", tmp or folder / "tmp", command_minutes
         for path in (self.control, self.tmp, self.tmp / "home"):
             path.mkdir(parents=True, exist_ok=True)
-        self.extra = [str(check_readonly_path(p, layout)) for p in extra]
+        # A folder can disappear after it was opened, for example when its project is moved or deleted. That must not stop every task.
+        self.extra = [check_readonly_path(p, layout) for p in extra if Path(p).is_dir()]
         self.enabled = landlock_abi() > 0
         if not self.enabled and env.require_sandbox:
             raise invalid(
@@ -91,7 +98,7 @@ class TaskSandbox:
         state = home / ".claude.json"
         read = [
             *SYSTEM, *(str(home / t) for t in HOME_TOOLS), str(Path(claude).resolve().parent), str(Path(claude).parent),
-            str(AGENT_TOOLS), str(self.project_dir), str(self.layout.global_rules), str(self.layout.global_library), *self.extra,
+            str(AGENT_TOOLS), str(self.project_dir), str(self.layout.global_rules), str(self.layout.global_library), *map(str, self.extra),
         ]  # fmt: skip
         if node := shutil.which("node"):
             read.append(str(Path(node).resolve().parents[1]))
